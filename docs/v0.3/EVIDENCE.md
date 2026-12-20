@@ -11,6 +11,8 @@
 | `e08345b` | Core: Pruna adapter, live worker path, spend ledger, uploads, fake Pruna, live tests |
 | `0fa1f4e` | Surfaces: upload route and MCP tool, live engines in MCP, retry approval, `import` and `recover` CLIs, end-to-end restart test |
 | `299aff4` | UI: uploads, engine selector, live estimate and approval, live run states, retry confirmation; `smoke:live` |
+| `7e6fce0` | First evidence (independently retested by QA: 27/27 and fake-Pruna smoke passed) |
+| `90eca8e` | **QA rework:** request allowance separated from spend; Pruna adapter hardened (allowlisted fields, local error copy, configured origin only, no redirects); regressions and smoke phase C |
 
 ## 2. What is and isn't authorized
 
@@ -23,7 +25,7 @@
 
 Node v22.23.5 · Linux cloud container · Chromium via Playwright (pre-installed) · no ffmpeg needed at runtime. `package.json` now requires Node ≥ 22.21 (for `--use-env-proxy`, which `start`, `mcp:stdio` and `recover` pass so that Node's fetch follows `HTTPS_PROXY` where one is configured).
 
-## 4. Verification from a clean clone at `299aff4`
+## 4. Verification from a clean clone at `90eca8e`
 
 ```bash
 git clone --branch claude/tramela-v0.3 https://github.com/bywale-com/tramela.git && cd tramela
@@ -47,10 +49,11 @@ npm run smoke:browser
 
 | Run | Result |
 | --- | --- |
-| `npm test` (27 tests: 14 v0.1 regression, 12 live service tests, 1 live end-to-end over HTTP + MCP with restart) | **27 / 27 pass** |
-| `npm run smoke:live` (Chromium + MCP, fake Pruna, two phases) | **37 / 37 steps pass** |
+| `npm test` (32 tests: 14 v0.1 regression, 17 live service tests including 5 QA-rework regressions, 1 live end-to-end over HTTP + MCP with restart) | **32 / 32 pass** |
+| `npm run smoke:live` (Chromium + MCP, fake Pruna, three phases) | **44 / 44 steps pass** |
 | `npm run smoke:browser` (v0.1 browser regression) | **22 / 22 steps pass** |
-| `npm run smoke:mcp` against `npm start` (HTTP), and `-- --stdio` | **all steps pass**, both transports (run from the working tree at `299aff4`) |
+| `npm run smoke:mcp` against `npm start` (HTTP), and `-- --stdio` | **all steps pass**, both transports, at `299aff4`. Not re-run at `90eca8e`: the rework does not touch the mock path, and `npm test` still drives real MCP clients over HTTP and stdio. |
+| Regression check of the regression | With the old counting rule (released rows excluded) put back, the new "definitively rejected create" test **fails**; with the fix it passes. |
 | `npm run import` / `npm run recover` | Import without `--i-have-the-rights` refused with `rights_attestation_required`. With it: uploaded, duration 4 s, figures declared. `recover` with an unknown generation answers `not_found`. |
 
 **No real host was contacted by any test.** The live tests pass a guard `fetch` that fails on any host other than 127.0.0.1 and assert at the end that only 127.0.0.1 was seen. `test/helpers.js` refuses a non-localhost Pruna URL, and every spawned test server gets a blank key and a zero budget unless it is pointed at the fake.
@@ -70,12 +73,14 @@ npm run smoke:browser
 | V8 restart while polling | resumes polling the **same** prediction ID, no new create |
 | V11 recovery of an existing prediction | `recoverPrediction` re-attaches the prediction found at "Pruna" after `provider_submit_unknown`; result downloaded; still one create, one ledger row |
 | V11 restart re-read | `live-surfaces.test.js` and smoke phase A: after restart, the UI content route and MCP `tramela_get_artifact` return the same asset ID and SHA-256, and fake Pruna records **zero** requests after the restart |
-| V9 redaction | API key, Pruna file URLs and delivery URLs absent from the stored attempts, the generation view and server output |
+| **E11 QA: allowance ≠ money** | `live.test.js` "E11 QA" ×2, smoke phase C. With the approved-run settings, an `input400` rejection gives: exactly **1** create request, committed **$0.00** (ledger row `released`), `predictions_sent` **1**. A new submit and an approved retry are both refused with `prediction_limit_reached` (UI confirm blocked too), and there is **no second create**. An upload failure (3 × HTTP 500 at `/v1/files`) writes no ledger row and leaves `predictions_sent` 0; the approved retry then runs the one prediction to Ready. |
+| **E12 / V10 QA: adapter hardening** | `live.test.js` "V10 QA" ×3. Hostile upstream text (`message`, `error`, `detail`, unsafe categories, odd phase) never reaches any table or view. Stored moderation = `{blocked: true, phase: null, categories: ["violence", "self_harm"], can_disable: false}`. Error copy is local. A status redirect becomes `provider_failed`, an off-origin `generation_url` becomes `provider_failed` (not fetched), and a delivery redirect becomes `provider_output_lost`. The "elsewhere" server receives **0** requests in all tests and all smoke phases. The client rejects a non-https base URL, a base URL with credentials, off-origin or credentialed targets, and a malformed prediction ID before sending. |
+| V10 redaction | API key, Pruna file URLs and delivery URLs absent from the stored attempts, the generation view and server output |
 | v0.1 O1–O12 | unchanged tests and smokes pass |
 
 ## 6. Steps for the one authorized live run (not yet done)
 
-Run on a machine with the Pruna key. Media and the key never go into the repo, GitHub or the conversation. The clip must be **≤ 10 s**; at $0.03/s, 10 s is exactly $0.30.
+**Preconditions:** independent QA of PR #2 passes, and open decision P6 (delivery redirects) is settled. Run on a machine with the Pruna key. Media and the key never go into the repo, GitHub or the conversation. The clip must be **≤ 10 s**; at $0.03/s, 10 s is exactly $0.30. The one allowed request is used even if Pruna rejects it, so check the clip (MP4/MOV, ≥ 1 s) and the reference before submitting.
 
 ```bash
 export PRUNA_API_KEY=... TRAMELA_LIVE_BUDGET_USD=0.30 TRAMELA_LIVE_ENGINES=pruna:p-video-replace@720p TRAMELA_LIVE_MAX_PREDICTIONS=1
@@ -85,7 +90,7 @@ export PRUNA_API_KEY=... TRAMELA_LIVE_BUDGET_USD=0.30 TRAMELA_LIVE_ENGINES=pruna
 npm start
 ```
 
-1. Before submitting, check that the startup log reads `LIVE Pruna enabled · budget $0.30 · committed $0.00 · engines pruna:p-video-replace@720p · max predictions 1`.
+1. Before submitting, check that the startup log reads `LIVE Pruna enabled · budget $0.30 · committed $0.00 · engines pruna:p-video-replace@720p · max predictions 1`, and that the live details panel shows "Requests sent 0 of 1 allowed".
 2. Upload the cleared clip and reference (UI Library or MCP), with the attestation. Choose **Pruna p-video-replace**, 720p, get the estimate, check it is ≤ $0.30, tick approval, submit once.
 3. If the result is `provider_submit_unknown`, **do not retry**. Find the prediction on the Pruna dashboard and run `npm run recover -- GENERATION_ID PREDICTION_ID`.
 4. When Ready: stop and restart `npm start`, then open the generation in the browser and call `tramela_get_artifact` over MCP. Confirm the same SHA-256 in both and no new Pruna activity.
@@ -95,6 +100,9 @@ npm start
 
 - **No real Pruna call.** The request and response shapes follow docs.api.pruna.ai as read on 20 Dec 2026. Field names (`images`, `instruction_prompt`, `save_audio`, `ignore_audio`, `seed`, `generation_url`, the moderation object) are unverified against the live API until the authorized run.
 - **The key is unverified.** The earlier 404 check could not tell a valid key from an invalid one.
+- **Delivery redirects (open decision P6, blocks the live run).** Tramela now refuses every redirect (E12). If the real `generation_url` redirects (for example to a CDN), the one approved run would be charged and then end `provider_output_lost` after the 10-minute download window. Before the live run, confirm that `generation_url` serves the bytes directly, or approve a narrow exception.
+- **Strict allowlists may hide new Pruna fields.** An unexpected status value is stored as `unknown` and polled until the timeout. Moderation categories outside `^[a-z][a-z0-9_]{0,39}$` are dropped, not shown.
+- If Pruna ever returns a file `urls.get` off the configured API, Tramela substitutes the documented `/v1/files/{id}` path. That fallback is unverified against the live API.
 - Fake Pruna returns the v0.1 mock output video (which has "MOCK OUTPUT" burned in) as its "result". That is expected and proves plumbing only.
 - Uploaded clips have no poster image (no ffmpeg); a video icon stands in.
 - The narrow (≤ 640 px) layout was not re-checked for the new composer sections.
