@@ -96,7 +96,9 @@ a.nav-item[aria-current='page'] { color: var(--text); background: var(--line); f
   .brand { font-size: 0; padding: 4px 0 12px; }
   .brand::before { content: 'T'; font-size: 15px; padding-left: 10px; }
   .work-head, .view { padding-left: 16px; padding-right: 16px; }
-  .theme { display: none; }
+  .head-actions .seg.theme { display: none; }
+  .nav-foot { justify-content: center; padding: 10px 0 2px; }
+  .nav-foot .tag { font-size: 9px; padding: 1px 3px; }
 }
 
 /* Controls */
