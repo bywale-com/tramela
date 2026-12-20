@@ -276,3 +276,29 @@ test('V2: uploads need attestation, are probed from bytes, and can be used as li
   assert.equal(app.services.generations.get(ctx, generation.id).state, 'ready');
   assert.match([...fake.predictions.values()][0].input.instruction_prompt, /Keep the person on the left \(Host\) unchanged\. The person on the right \(Guest\) becomes the person in image 1\./);
 });
+
+test('V11: operator recovery re-attaches an existing prediction without creating another', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { liveMaxPredictions: 1 });
+  const ctx = app.ctx('mcp', 'test');
+  const op = app.ctx('system', 'recover-cli');
+  const { generation } = submit(app, ctx, liveReq(fixtures(app), 'pruna:p-video-replace', { instruction: '[fake:hang-create]' }));
+  await runLive(app, clock, 5_000);
+  assert.equal(app.services.generations.get(ctx, generation.id).error.code, 'provider_submit_unknown');
+  const [pred] = [...fake.predictions.values()]; // the one that exists at "Pruna"
+  assert.throws(() => app.services.generations.retry(ctx, generation.id, { approved_total: '0.12' }), { code: 'prediction_limit_reached' });
+  assert.throws(() => app.services.generations.recoverPrediction(op, generation.id, 'bad id!'), { code: 'validation_failed' });
+
+  const g0 = app.services.generations.recoverPrediction(op, generation.id, pred.id);
+  assert.equal(g0.state, 'running');
+  await runLive(app, clock, 10_000);
+  const g = app.services.generations.get(ctx, generation.id);
+  assert.equal(g.state, 'ready', JSON.stringify(g.error));
+  assert.equal(g.provider.prediction_id, pred.id);
+  assert.equal(g.attempts.length, 1);
+  assert.ok(g.events.some((e) => e.type === 'provider.recovered'));
+  assert.equal(fake.count('POST', '/v1/predictions'), 1);
+  assert.equal(ledger(app).length, 1);
+  assert.throws(() => app.services.generations.recoverPrediction(op, generation.id, pred.id), { code: 'invalid_state' });
+});

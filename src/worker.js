@@ -240,8 +240,8 @@ export function createWorker({ db, objects, clock, config, provider, pruna = nul
 
     if (a.provider_phase === 'polling' || a.provider_phase === 'downloading') {
       if (a.next_poll_at && Date.parse(a.next_poll_at) > now()) return;
-      const submittedAt = Date.parse(a.provider_submitted_at);
-      if (a.provider_phase === 'polling' && now() - submittedAt > config.prunaTimeoutMin * 60_000) {
+      const since = Date.parse(detail.recovered_at ?? a.provider_submitted_at);
+      if (a.provider_phase === 'polling' && now() - since > config.prunaTimeoutMin * 60_000) {
         failAttempt(a, 'provider_timeout', `Pruna did not finish within ${config.prunaTimeoutMin} minutes.`, now());
         return;
       }

@@ -5,6 +5,8 @@ import { toMicros } from '../core/canonical.js';
 import { tx } from '../store/db.js';
 import { CAPABILITY } from '../capabilities/object-swap.js';
 
+const RECOVERABLE = ['provider_submit_unknown', 'provider_timeout', 'provider_output_lost', 'provider_network', 'provider_download_failed'];
+
 export function createGenerations({ db, clock, config, assets, quotes, events, spend }) {
   const byId = db.prepare('SELECT * FROM generations WHERE workspace_id = ? AND id = ?');
   const byKey = db.prepare('SELECT * FROM generations WHERE workspace_id = ? AND idempotency_key = ?');
@@ -178,6 +180,8 @@ export function createGenerations({ db, clock, config, assets, quotes, events, s
       });
     },
 
+    recoverPrediction,
+
     /** Retry a failed generation: new attempt, same approval (PRD D5). */
     retry(ctx, id, { approved_total } = {}) {
       return tx(db, () => {
@@ -206,6 +210,35 @@ export function createGenerations({ db, clock, config, assets, quotes, events, s
       });
     },
   };
+
+  /**
+   * Operator recovery (CLI only): re-attach a prediction that already exists at Pruna to the
+   * latest failed live attempt, so the worker polls and downloads it. Never sends a create
+   * request and never adds spend beyond the attempt's own ledger row (PRD v0.3 V11).
+   */
+  function recoverPrediction(ctx, id, predictionId) {
+    if (typeof predictionId !== 'string' || !/^[\w-]{4,128}$/.test(predictionId)) throw validationFailed([{ field: 'prediction_id', message: 'must be a Pruna prediction id' }]);
+    return tx(db, () => {
+      const row = getRow(ctx, id);
+      if (!row.live) throw invalidState('Only live generations have Pruna predictions.');
+      if (row.state !== 'failed') throw invalidState(`Generation is ${row.state}; only a failed live generation can be recovered.`);
+      const a = attemptsFor.all(row.id).at(-1);
+      if (!RECOVERABLE.includes(a.error_code)) throw invalidState(`The last attempt failed with ${a.error_code}, which recovery does not apply to (${RECOVERABLE.join(', ')}).`);
+      if (a.provider_job_ref && a.provider_job_ref !== predictionId) throw invalidState(`This attempt is already linked to prediction ${a.provider_job_ref}.`);
+      const other = db.prepare('SELECT id FROM attempts WHERE provider_job_ref = ? AND id <> ?').get(predictionId, a.id);
+      if (other) throw invalidState('That prediction is already linked to another attempt.');
+      const now = clock.now();
+      const detail = { ...JSON.parse(a.provider_detail_json || '{}'), recovered_at: iso(now), recovered_from: a.error_code };
+      delete detail.succeeded_at;
+      db.prepare(`UPDATE attempts SET state = 'running', provider_job_ref = ?, provider_phase = 'polling', provider_status = 'recovering', error_code = NULL, error_message = NULL,
+          finished_at = NULL, lease_owner = NULL, lease_expires_at = NULL, next_poll_at = ?, provider_detail_json = ? WHERE id = ? AND state = 'failed'`)
+        .run(predictionId, iso(now), JSON.stringify(detail), a.id);
+      db.prepare("UPDATE spend_ledger SET status = 'committed', updated_at = ? WHERE attempt_id = ? AND status = 'released'").run(iso(now), a.id);
+      db.prepare(`UPDATE generations SET state = 'running', error_code = NULL, error_message = NULL, updated_at = ? WHERE id = ? AND state = 'failed'`).run(iso(now), row.id);
+      events.record(ctx, { type: 'provider.recovered', generationId: row.id, from: 'failed', to: 'running', detail: { attempt: a.number, prediction_id: predictionId, previous_error: a.error_code } });
+      return view(ctx, getRow(ctx, id));
+    });
+  }
 
   function insertAttempt(genId, number, now, est) {
     const id = newId('att');

@@ -11,6 +11,9 @@ const PUBLIC_DIR = new URL('../../../public/', import.meta.url);
 const FONT_DIR = new URL('../../../node_modules/@fontsource-variable/inter/files/', import.meta.url);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
 const MAX_BODY = 256 * 1024;
+const MAX_MCP_BODY = 150 * 1024 * 1024; // base64 of a 100 MB upload via tramela_upload_asset
+const MAX_UPLOAD = 100 * 1024 * 1024;
+const hdr = (req, name) => { const v = req.headers[name]; if (v === undefined) return undefined; try { return decodeURIComponent(v); } catch { return v; } };
 
 /** HTTP surface: static UI, the UI's private /api routes, and MCP at /mcp. */
 export function createHttpServer(app, { log = console.log } = {}) {
@@ -42,6 +45,19 @@ export function createHttpServer(app, { log = console.log } = {}) {
       if (req.headers['x-tramela-client'] !== 'ui') throw new TramelaError('forbidden', 'Missing X-Tramela-Client header.', { status: 403 });
     }
     const ctx = app.ctx('ui', null);
+    if (method === 'POST' && parts[0] === 'assets' && parts.length === 1) {
+      // Raw upload (PRD v0.3 V2). Metadata travels in URI-encoded headers.
+      const bytes = await readRaw(req, MAX_UPLOAD + 1);
+      let figures;
+      if (req.headers['x-figures']) {
+        try { figures = JSON.parse(hdr(req, 'x-figures')); } catch { throw new TramelaError('validation_failed', 'X-Figures must be JSON.', { status: 422, details: [{ field: 'figures', message: 'must be a JSON array' }] }); }
+      }
+      const asset = services.assets.upload(ctx, {
+        kind: hdr(req, 'x-asset-kind'), bytes, label: hdr(req, 'x-asset-label'), filename: hdr(req, 'x-asset-filename'), figures,
+        rights_attestation: req.headers['x-rights-attestation'] === 'yes',
+      });
+      return sendJson(res, 201, { asset });
+    }
     const body = method === 'POST' ? await readJson(req) : undefined;
 
     if (method === 'GET' && parts[0] === 'workspace' && parts.length === 1) return sendJson(res, 200, { workspace: services.workspace.get(ctx) });
@@ -66,7 +82,7 @@ export function createHttpServer(app, { log = console.log } = {}) {
         return sendJson(res, r.deduplicated ? 200 : 201, r);
       }
       if (method === 'GET' && parts.length === 2) return sendJson(res, 200, { generation: services.generations.get(ctx, parts[1]) });
-      if (method === 'POST' && parts.length === 3 && parts[2] === 'retry') return sendJson(res, 200, services.generations.retry(ctx, parts[1]));
+      if (method === 'POST' && parts.length === 3 && parts[2] === 'retry') return sendJson(res, 200, services.generations.retry(ctx, parts[1], { approved_total: body?.approved_total }));
     }
     throw new TramelaError('not_found', 'No such route.', { status: 404 });
   }
@@ -77,7 +93,7 @@ export function createHttpServer(app, { log = console.log } = {}) {
     const headers = { 'Content-Type': loc.media_type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=60' };
     if (!poster) headers['X-Content-SHA256'] = loc.asset.sha256;
     if (download) {
-      const ext = { 'video/mp4': 'mp4', 'application/json': 'json', 'image/png': 'png' }[loc.media_type] || 'bin';
+      const ext = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'application/json': 'json', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[loc.media_type] || 'bin';
       const name = loc.asset.generation_id ? `tramela-${loc.asset.generation_id}-${loc.asset.kind === 'output_manifest' ? 'manifest' : 'output'}.${ext}` : `tramela-${loc.asset.id}.${ext}`;
       headers['Content-Disposition'] = `attachment; filename="${name}"`;
     }
@@ -102,7 +118,7 @@ export function createHttpServer(app, { log = console.log } = {}) {
   async function handleMcp(req, res) {
     const sid = req.headers['mcp-session-id'];
     if (req.method === 'POST') {
-      const body = await readJson(req);
+      const body = await readJson(req, MAX_MCP_BODY);
       let entry = sid ? mcpSessions.get(sid) : undefined;
       if (!entry) {
         if (sid || !isInitializeRequest(body)) {
@@ -164,15 +180,23 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-async function readJson(req) {
+async function readRaw(req, limit) {
+  const declared = Number(req.headers['content-length']);
+  if (declared > limit) { req.resume(); throw new TramelaError('payload_too_large', 'Request body too large.', { status: 413 }); }
   let size = 0;
   const chunks = [];
   for await (const c of req) {
     size += c.length;
-    if (size > MAX_BODY) throw new TramelaError('payload_too_large', 'Request body too large.', { status: 413 });
+    if (size > limit) throw new TramelaError('payload_too_large', 'Request body too large.', { status: 413 });
     chunks.push(c);
   }
-  if (!chunks.length) return undefined;
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req, limit = MAX_BODY) {
+  const raw = await readRaw(req, limit);
+  if (!raw.length) return undefined;
+  const chunks = [raw];
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {
     throw new TramelaError('invalid_json', 'Request body is not valid JSON.', { status: 400 });
   }

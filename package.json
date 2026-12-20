@@ -1,21 +1,23 @@
 {
   "name": "tramela",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Tramela v0.1: agent-native generative video production (mock Object Swap).",
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.21"
   },
   "scripts": {
-    "start": "node --no-warnings=ExperimentalWarning src/main.js",
-    "mcp:stdio": "node --no-warnings=ExperimentalWarning src/surfaces/mcp/stdio.js",
+    "start": "node --use-env-proxy --no-warnings=ExperimentalWarning src/main.js",
+    "mcp:stdio": "node --use-env-proxy --no-warnings=ExperimentalWarning src/surfaces/mcp/stdio.js",
     "seed": "node --no-warnings=ExperimentalWarning src/seed-cli.js",
     "reset": "node src/reset-cli.js",
     "test": "node --no-warnings=ExperimentalWarning --test --test-concurrency=1 test/*.test.js",
     "smoke:mcp": "node --no-warnings=ExperimentalWarning scripts/smoke-mcp.mjs",
     "smoke:browser": "node --no-warnings=ExperimentalWarning scripts/smoke-browser.mjs",
-    "fixtures:generate": "bash fixtures/generate.sh"
+    "fixtures:generate": "bash fixtures/generate.sh",
+    "import": "node --no-warnings=ExperimentalWarning src/import-cli.js",
+    "recover": "node --use-env-proxy --no-warnings=ExperimentalWarning src/recover-cli.js"
   },
   "license": "UNLICENSED",
   "dependencies": {
