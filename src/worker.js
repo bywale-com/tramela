@@ -264,6 +264,7 @@ export function createWorker({ db, objects, clock, config, provider, pruna = nul
         return;
       }
       if (st.failure) {
+        setPhase(a, { provider_status: st.status }, now());
         failAttempt(a, st.failure.code, st.failure.message, now(), { ...JSON.parse(a.provider_detail_json || '{}'), ...st.failure.detail });
         return;
       }

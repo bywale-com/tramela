@@ -17,7 +17,8 @@
     "smoke:browser": "node --no-warnings=ExperimentalWarning scripts/smoke-browser.mjs",
     "fixtures:generate": "bash fixtures/generate.sh",
     "import": "node --no-warnings=ExperimentalWarning src/import-cli.js",
-    "recover": "node --use-env-proxy --no-warnings=ExperimentalWarning src/recover-cli.js"
+    "recover": "node --use-env-proxy --no-warnings=ExperimentalWarning src/recover-cli.js",
+    "smoke:live": "node --no-warnings=ExperimentalWarning scripts/smoke-live-browser.mjs"
   },
   "license": "UNLICENSED",
   "dependencies": {

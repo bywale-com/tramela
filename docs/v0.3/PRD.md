@@ -76,7 +76,7 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 
 **V11. Live smoke (limited to the approved spend; see P1).**
 - **Approved (PM checkpoint, 20 Dec 2026):** exactly **one** Pruna `p-video-replace` prediction at **720p**, at most **US$0.30 before tax**. That is at most 10 billable seconds at $0.03/s. No retry, no second prediction, no top-up, no other model or resolution.
-- The run is configured so Tramela itself refuses anything beyond that: `TRAMELA_LIVE_BUDGET_USD=0.30`, `TRAMELA_LIVE_ENGINES=pruna:p-video-replace`, `TRAMELA_LIVE_MAX_PREDICTIONS=1`. The source clip is at most 10 s.
+- The run is configured so Tramela itself refuses anything beyond that: `TRAMELA_LIVE_BUDGET_USD=0.30`, `TRAMELA_LIVE_ENGINES=pruna:p-video-replace@720p`, `TRAMELA_LIVE_MAX_PREDICTIONS=1`. The source clip is at most 10 s.
 - If a prediction already exists (it reached Pruna, recorded or not), it is **recovered by its prediction ID** and its artifact downloaded. Nothing is submitted again. A `provider_submit_unknown` outcome is checked on the Pruna dashboard, not retried.
 - The one result reaches Ready via MCP and appears in the UI. After a restart, the browser and MCP both read the **same locally saved MP4** (same asset ID and SHA-256) with no further Pruna request. EVIDENCE records prediction ID, timings, estimated cost and the SHA-256, never the media, file or delivery URLs, or the key.
 - **`p-video-2-pro-replace` is proved only against fake Pruna.** Its live test is recorded as **not run** unless separately authorized.
@@ -130,7 +130,7 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 | --- | --- | --- |
 | `PRUNA_API_KEY` | unset | The key, sent in the `apikey` header. Where a network proxy injects the key (as in the cloud build environment), set a placeholder such as `proxy-injected`. |
 | `TRAMELA_LIVE_BUDGET_USD` | `0` | The live spending cap for this data directory. `0` disables live engines entirely. |
-| `TRAMELA_LIVE_ENGINES` | all Pruna engines | Comma-separated live engines this process may submit to. Others are shown as disabled ("not enabled for this run"). |
+| `TRAMELA_LIVE_ENGINES` | all Pruna engines | Comma-separated live engines this process may submit to, each optionally pinned to one resolution (`pruna:p-video-replace@720p`). Others are shown as disabled ("not enabled for this run"). |
 | `TRAMELA_LIVE_MAX_PREDICTIONS` | `0` (no limit) | Maximum Pruna predictions ever committed in this data directory, failed ones included. Checked with the budget in the same transaction. |
 | `TRAMELA_PRUNA_BASE_URL` | `https://api.pruna.ai` | Overridden by tests to point at the fake server. |
 | `TRAMELA_PRUNA_POLL_MS` | `3000` | Pruna recommends polling every 2–5 s for video. |
@@ -165,7 +165,9 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 | Capabilities + budget | `GET /api/workspace` (adds `engines`, `live`) | `tramela_list_capabilities` (adds `engines`, `live`) |
 | Retry | `POST /api/generations/:id/retry { approved_total? }` | `tramela_retry_generation { generation_id, approved_total? }` (required for live) |
 
-**New error codes:** `live_not_configured`, `budget_exceeded`, `rights_attestation_required`, `payload_too_large`, plus the provider codes in V6.
+**New error codes:** `live_not_configured`, `live_engine_not_enabled` (engine or resolution outside `TRAMELA_LIVE_ENGINES`), `budget_exceeded`, `prediction_limit_reached` (`TRAMELA_LIVE_MAX_PREDICTIONS` used up), `rights_attestation_required`, `payload_too_large`, plus the provider codes in V6.
+
+**Operator CLIs (no MCP or UI equivalent):** `npm run import` adds a local file with the same checks and attestation as an upload. `npm run recover -- GENERATION_ID PREDICTION_ID` re-attaches a prediction that already exists at Pruna (for example after `provider_submit_unknown`, with the ID read from the Pruna dashboard) to the failed live attempt. The running worker then polls and downloads it. Recovery never creates a prediction and adds no spend (V11).
 
 ## 6. Fixtures and failure cases
 
