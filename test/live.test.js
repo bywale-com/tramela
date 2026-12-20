@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tempDir, testApp, fixtures, swapRequest, runLive } from './helpers.js';
-import { startFakePruna } from './fake-pruna.js';
+import { startFakePruna, HOSTILE_TEXT } from './fake-pruna.js';
 import { manualClock } from '../src/core/clock.js';
 
 const hostsSeen = new Set();
@@ -131,7 +131,7 @@ test('E11: engine allowlist and prediction cap refuse anything beyond the approv
   assert.equal(app.services.generations.get(ctx, generation.id).state, 'ready');
   assert.throws(() => submit(app, ctx, liveReq(fx, 'pruna:p-video-replace', { seed: 1 })), { code: 'prediction_limit_reached' });
   assert.equal(fake.count('POST', '/v1/predictions'), 1);
-  assert.equal(app.services.workspace.live(ctx).predictions_committed, 1);
+  assert.equal(app.services.workspace.live(ctx).predictions_sent, 1);
 });
 
 test('V5: over-budget quotes are flagged and submit refuses', async (t) => {
@@ -186,7 +186,8 @@ test('V6: failure mapping — fail500, input400 (released), output lost, timeout
   assert.equal(err('input400'), 'provider_input_rejected');
   assert.equal(err('lost-output'), 'provider_output_lost');
   const byGen = Object.fromEntries(ledger(app).map((r) => [r.generation_id, r.status]));
-  assert.equal(byGen[ids.input400], 'released', 'a definitive rejection is not counted');
+  assert.equal(byGen[ids.input400], 'released', 'a definitive rejection releases its money');
+  assert.equal(app.services.workspace.live(ctx).predictions_sent, 3, 'but every create request counts against the allowance');
   assert.equal(byGen[ids.fail500], 'committed');
 
   const slow = await startFakePruna({ pollsUntilDone: 1e9 });
@@ -301,4 +302,120 @@ test('V11: operator recovery re-attaches an existing prediction without creating
   assert.equal(fake.count('POST', '/v1/predictions'), 1);
   assert.equal(ledger(app).length, 1);
   assert.throws(() => app.services.generations.recoverPrediction(op, generation.id, pred.id), { code: 'invalid_state' });
+});
+
+// ---------------------------------------------------------------------------
+// QA rework (PR #2): attempt allowance is separate from billable spend.
+// ---------------------------------------------------------------------------
+test('E11 QA: a definitively rejected create releases its money but still uses the one allowed prediction', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { liveBudgetUsd: 0.3, liveEngines: ['pruna:p-video-replace@720p'], liveMaxPredictions: 1 });
+  const ctx = app.ctx('mcp', 'qa');
+  const fx = fixtures(app);
+  const { generation } = submit(app, ctx, liveReq(fx, 'pruna:p-video-replace', { instruction: '[fake:input400]' }));
+  await runLive(app, clock, 10_000);
+
+  const g = app.services.generations.get(ctx, generation.id);
+  assert.equal(g.error.code, 'provider_input_rejected');
+  assert.equal(fake.count('POST', '/v1/predictions'), 1, 'exactly one create request');
+  const live = app.services.workspace.live(ctx);
+  assert.equal(live.committed_usd, '0.00', 'no money committed after a definitive rejection');
+  assert.equal(live.remaining_usd, '0.30');
+  assert.equal(live.predictions_sent, 1, 'the sent attempt consumes the allowance');
+  assert.deepEqual(ledger(app).map((r) => r.status), ['released']);
+
+  // New submission and retry are both refused, and nothing more reaches Pruna.
+  assert.throws(() => submit(app, ctx, liveReq(fx, 'pruna:p-video-replace', { seed: 5 })), { code: 'prediction_limit_reached' });
+  assert.throws(() => app.services.generations.retry(ctx, generation.id, { approved_total: '0.12' }), { code: 'prediction_limit_reached' });
+  await runLive(app, clock, 10_000);
+  assert.equal(fake.count('POST', '/v1/predictions'), 1, 'no second create');
+  assert.equal(app.services.generations.get(ctx, generation.id).attempts.length, 1);
+});
+
+test('E11 QA: an upload failure before any create consumes neither money nor the allowance', async (t) => {
+  const fake = await startFakePruna({ failUploads: 3 });
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { liveBudgetUsd: 0.3, liveEngines: ['pruna:p-video-replace@720p'], liveMaxPredictions: 1 });
+  const ctx = app.ctx('ui');
+  const { generation } = submit(app, ctx, liveReq(fixtures(app)));
+  await runLive(app, clock, 30_000);
+  let g = app.services.generations.get(ctx, generation.id);
+  assert.equal(g.error.code, 'provider_upload_failed');
+  assert.ok(!g.error.message.includes('UPSTREAM'), 'local error copy only');
+  assert.equal(fake.count('POST', '/v1/predictions'), 0);
+  assert.equal(ledger(app).length, 0);
+  assert.equal(app.services.workspace.live(ctx).predictions_sent, 0);
+
+  // The allowance is still available: an approved retry runs the one prediction.
+  app.services.generations.retry(ctx, generation.id, { approved_total: '0.12' });
+  await runLive(app, clock, 15_000);
+  g = app.services.generations.get(ctx, generation.id);
+  assert.equal(g.state, 'ready', JSON.stringify(g.error));
+  assert.equal(fake.count('POST', '/v1/predictions'), 1);
+  assert.equal(app.services.workspace.live(ctx).predictions_sent, 1);
+});
+
+// ---------------------------------------------------------------------------
+// QA rework (PR #2): adapter hardening.
+// ---------------------------------------------------------------------------
+const dbText = (app) => JSON.stringify(['attempts', 'generations', 'events', 'assets', 'spend_ledger'].map((t) => app.db.prepare(`SELECT * FROM ${t}`).all()));
+
+test('V10 QA: only allowlisted provider fields are stored; messages are local copy', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake);
+  const ctx = app.ctx('ui');
+  const fx = fixtures(app);
+  const ids = {};
+  for (const m of ['hostile', 'input400', 'fail500']) ids[m] = submit(app, ctx, liveReq(fx, 'pruna:p-video-replace', { instruction: `[fake:${m}]` })).generation.id;
+  await runLive(app, clock, 15_000);
+
+  const hostile = app.services.generations.get(ctx, ids.hostile);
+  assert.equal(hostile.error.code, 'provider_blocked');
+  assert.equal(hostile.error.message, "Blocked by Pruna's safety filter (violence, self_harm). Change the inputs before retrying.");
+  assert.deepEqual(hostile.provider.moderation, { blocked: true, phase: null, categories: ['violence', 'self_harm'], can_disable: false });
+  assert.equal(app.services.generations.get(ctx, ids.input400).error.message, 'Pruna rejected the input. Check the clip (MP4 or MOV, 1–120 s) and the reference images.');
+  assert.equal(app.services.generations.get(ctx, ids.fail500).error.message, 'Pruna reported a failure (status 500).');
+
+  const stored = dbText(app);
+  for (const bad of ['UPSTREAM-FREE-TEXT', '<script>', 'ignore previous instructions', 'weird<phase>', 'duration out of range']) {
+    assert.ok(!stored.includes(bad), `"${bad}" must not be stored`);
+  }
+  const shown = JSON.stringify(Object.values(ids).map((id) => app.services.generations.get(ctx, id)));
+  assert.ok(!shown.includes('UPSTREAM-FREE-TEXT'));
+});
+
+test('V10 QA: authenticated requests stay on the configured origin and redirects are never followed', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { prunaDownloadWindowMs: 3000 });
+  const ctx = app.ctx('ui');
+  const fx = fixtures(app);
+  const ids = {};
+  for (const m of ['redirect-status', 'offsite-output', 'redirect-delivery']) ids[m] = submit(app, ctx, liveReq(fx, 'pruna:p-video-replace', { instruction: `[fake:${m}]` })).generation.id;
+  await runLive(app, clock, 20_000);
+  const err = (k) => app.services.generations.get(ctx, ids[k]).error;
+  assert.equal(err('redirect-status').code, 'provider_failed');
+  assert.match(err('redirect-status').message, /does not follow redirects/);
+  assert.equal(err('offsite-output').code, 'provider_failed');
+  assert.match(err('offsite-output').message, /outside the configured API; Tramela did not fetch it/);
+  assert.equal(err('redirect-delivery').code, 'provider_output_lost');
+  assert.deepEqual(fake.elsewhereRequests, [], 'no request (and so no key) ever reached another origin');
+  assert.ok(!dbText(app).includes(fake.elsewhereUrl), 'off-origin URLs are not stored');
+});
+
+test('V10 QA: the client refuses unsafe base URLs and off-origin targets before sending anything', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { createPrunaClient } = await import('../src/providers/pruna.js');
+  assert.throws(() => createPrunaClient({ baseUrl: 'http://api.example.test', apiKey: 'k' }), /https/);
+  assert.throws(() => createPrunaClient({ baseUrl: 'https://user:pw@api.example.test', apiKey: 'k' }), /credentials/);
+  const client = createPrunaClient({ baseUrl: fake.baseUrl, apiKey: fake.apiKey, fetchImpl: guardFetch });
+  for (const target of [`${fake.elsewhereUrl}/v1/predictions/delivery/x/output.mp4`, `${fake.baseUrl.replace('http://', 'http://user:pw@')}/v1/x`, 'not a url']) {
+    await assert.rejects(client.download(target), { code: 'provider_unsafe_url' });
+  }
+  await assert.rejects(client.getStatus('../../etc'), { code: 'provider_failed' });
+  assert.deepEqual(fake.elsewhereRequests, []);
+  assert.equal(fake.requests.length, 0);
 });

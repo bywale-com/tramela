@@ -185,7 +185,7 @@ function showLiveDetails() {
     live.configured
       ? kv([['Provider', 'Pruna'], ['Budget', `$${live.budget_usd}`], ['Committed', usd(live.committed_usd)], ['Remaining', usd(live.remaining_usd)],
         live.engines_enabled ? ['Engines enabled', live.engines_enabled.join(', ')] : null,
-        live.max_predictions ? ['Predictions', `${live.predictions_committed} of ${live.max_predictions} allowed`] : ['Predictions', String(live.predictions_committed)]])
+        live.max_predictions ? ['Requests sent', `${live.predictions_sent} of ${live.max_predictions} allowed`] : ['Requests sent', String(live.predictions_sent)]])
       : h('p', { class: 'muted' }, 'Live engines are off. Set PRUNA_API_KEY and TRAMELA_LIVE_BUDGET_USD and restart to enable them.'),
     h('p', { class: 'faint' }, live.note));
   toggleDetails(true);
@@ -503,7 +503,7 @@ async function viewSwap(view) {
         quote_mismatch: 'Inputs no longer match the estimate. Re-estimate.',
         estimate_mismatch: "The approved amount doesn't match the estimate. Re-estimate.",
         budget_exceeded: 'This would exceed the live budget.',
-        prediction_limit_reached: 'The approved number of live predictions has been used.',
+        prediction_limit_reached: 'The approved number of live prediction requests has been used (rejected requests count too).',
         live_not_configured: 'The live provider is not configured.',
         live_engine_not_enabled: 'This engine is not enabled for this run.',
       };
@@ -637,14 +637,14 @@ async function viewGeneration(view, route) {
     const live = store.workspace?.live || {};
     const cost = Number(g.estimate.total);
     const left = Number(live.remaining_usd ?? 0) - cost;
-    const capped = live.max_predictions && live.predictions_committed >= live.max_predictions;
+    const capped = live.max_predictions && live.predictions_sent >= live.max_predictions;
     const over = left < 0;
     const blocked = over || capped || !live.configured;
     const el = h('div', { class: 'confirm', role: 'group', 'aria-label': 'Confirm live retry',
       onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); closeConfirm(); } } },
     h('p', {}, `Retrying starts a new Pruna job and a new charge of ${usd(g.estimate.total)}.`, blocked ? null : ` Budget left after: ${usd(left.toFixed(2))}.`),
     !live.configured ? h('p', { class: 'err' }, 'The live provider is not configured.')
-      : capped ? h('p', { class: 'err' }, `The approved number of live predictions (${live.max_predictions}) has been used.`)
+      : capped ? h('p', { class: 'err' }, `The approved number of live prediction requests (${live.max_predictions}) has been used, rejected requests included.`)
         : over ? h('p', { class: 'err' }, `This would exceed the live budget ($${live.budget_usd}). Raise TRAMELA_LIVE_BUDGET_USD or choose a cheaper engine.`) : null,
     blocked ? null : h('label', { class: 'approve' }, h('input', { type: 'checkbox', id: 'confirm-tick', checked: confirmTick, onchange: (e) => { confirmTick = e.target.checked; lastKey = null; draw(); } }),
       h('span', {}, `I approve a new charge of ${usd(g.estimate.total)} to the Pruna account.`)),

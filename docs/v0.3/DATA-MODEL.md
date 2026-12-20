@@ -67,7 +67,9 @@ Owner: `services/spend`.
 - Every other outcome stays `committed`, failures included (PRD E6).
 - **Committed spend** = the sum of `estimated_micros` where status ≠ `released`.
 
-The budget, engine allowlist and prediction cap are configuration (`TRAMELA_LIVE_BUDGET_USD`, `TRAMELA_LIVE_ENGINES`, `TRAMELA_LIVE_MAX_PREDICTIONS`) and are not stored. The prediction count is the number of ledger rows that are not `released`.
+The budget, engine allowlist and prediction cap are configuration (`TRAMELA_LIVE_BUDGET_USD`, `TRAMELA_LIVE_ENGINES`, `TRAMELA_LIVE_MAX_PREDICTIONS`) and are not stored. **Attempt allowance and money are separate** (QA rework, PR #2):
+- **Committed money** is the sum of `estimated_micros` over rows that are not `released`. A definitive rejection (Pruna certainly did not run the job) releases it.
+- **Requests sent** (`predictions_sent`) is the count of **all** ledger rows, `released` included. A row is written in the same transaction that marks the attempt `submitting`, just before the create request, so every attempt that reached the create step uses the allowance for good. An upload failure happens before that transaction and writes no row, so it uses neither money nor allowance.
 
 ## 3. Object storage keys (additions)
 
@@ -154,7 +156,15 @@ The generation state follows the attempt exactly as in v0.1 (`queued → running
 ## 9. Redaction (additions)
 
 - Never logged or returned: the API key, Pruna file URLs (`urls.get`), delivery URLs (`generation_url`), and upload bytes.
-- `provider_detail_json` keeps `status`, `status_code`, `message`, `error` (truncated to 500 chars) and `moderation.{blocked, phase, categories, can_disable}`. It drops everything else.
+- **Allowlist, no upstream free text** (QA rework, PR #2). `provider_detail_json` keeps only:
+  - `status`, one of starting, processing, succeeded, failed or canceled (anything else becomes `unknown`);
+  - `status_code`, an integer from 100 to 599;
+  - `moderation.blocked` and `can_disable` (true only if literally `true`);
+  - `moderation.phase`, `input` or `output`;
+  - `moderation.categories`, lower-cased, matching `^[a-z][a-z0-9_]{0,39}$`, deduplicated, at most 10.
+
+  Upstream `message`, `error`, `detail` and any other field are dropped. Every error message Tramela stores or shows is local copy written in the adapter; only an allowlisted category list or numeric status may be interpolated into it.
+- **Origin and redirects.** The API key is sent only to URLs on the configured `TRAMELA_PRUNA_BASE_URL` origin and path, with no embedded credentials (`provider_unsafe_url` otherwise; checked before sending). The base URL must be https (http only for localhost tests). Requests use `redirect: 'manual'`, and any 3xx is an error (`provider_redirect_refused`; on create this is treated as "may have started", on status as `provider_failed`, on download as a retryable download failure that ends in `provider_output_lost`). A `generation_url` off the configured API is never fetched. A file `urls.get` off the configured API is replaced by the documented `/v1/files/{id}` path. Prediction and file IDs must match `^[A-Za-z0-9_-]{1,128}$`.
 - Logs print generation and attempt IDs, the prediction ID, the phase and the code.
 - The attestation text is fixed server-side. Client-supplied labels are trimmed to 120 chars and stripped of control characters.
 

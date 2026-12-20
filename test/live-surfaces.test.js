@@ -135,7 +135,7 @@ test('V2/V3/V11 over HTTP + MCP: upload, one live run, restart, same MP4 from bo
   assert.equal(sha(Buffer.from(blob, 'base64')), beforeSha);
   const ws = (await tool(c2, 'tramela_list_capabilities')).data.live;
   assert.equal(ws.committed_usd, '0.12');
-  assert.equal(ws.predictions_committed, 1);
+  assert.equal(ws.predictions_sent, 1);
   await c2.close();
   await sleep(1500); // give the worker time to (wrongly) touch Pruna
   assert.equal(fake.requests.length, requestsAtRestart, 'no Pruna request after restart');

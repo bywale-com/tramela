@@ -59,7 +59,8 @@ const browser = await chromium.launch();
 const errors = [];
 const fakeA = await startFakePruna({ apiKey: 'fake-smoke-key', pollsUntilDone: 3 });
 const fakeB = await startFakePruna({ apiKey: 'fake-smoke-key-b', pollsUntilDone: 1 });
-let A, B;
+const fakeC = await startFakePruna({ apiKey: 'fake-smoke-key-c', pollsUntilDone: 1 });
+let A, B, C;
 try {
   // ======================= Phase A =======================
   A = await setup(fakeA, { TRAMELA_LIVE_BUDGET_USD: '0.30', TRAMELA_LIVE_ENGINES: 'pruna:p-video-replace@720p', TRAMELA_LIVE_MAX_PREDICTIONS: '1' });
@@ -222,13 +223,45 @@ try {
   await page.click('#confirm-retry');
   await page.waitForSelector('[data-state=ready]', { timeout: 20000 });
   step(fakeB.count('POST', '/v1/predictions') === predsBefore + 1, 'confirmed retry made exactly one new prediction and reached Ready');
+
+  // ======================= Phase C =======================
+  // Approved-run settings; the one create is definitively rejected. Money is released, the allowance is not.
+  C = await setup(fakeC, { TRAMELA_LIVE_BUDGET_USD: '0.30', TRAMELA_LIVE_ENGINES: 'pruna:p-video-replace@720p', TRAMELA_LIVE_MAX_PREDICTIONS: '1' });
+  const mcpC = new Client({ name: 'live-smoke-mcp-c', version: '1.0.0' });
+  await mcpC.connect(new StreamableHTTPClientTransport(new URL(`${C.base}/mcp`)));
+  const callC = async (name, args) => JSON.parse((await mcpC.callTool({ name, arguments: args })).content[0].text);
+  const assetsC = (await callC('tramela_list_assets', {})).assets;
+  const reqC = { source_asset_id: assetsC.find((a) => a.fixture_key === 'two-figures').id, engine: 'pruna:p-video-replace', instruction: '[fake:input400]',
+    mappings: [{ figure: 'fig_a', action: 'replace', reference_asset_id: assetsC.find((a) => a.fixture_key === 'moss').id }, { figure: 'fig_b', action: 'preserve' }] };
+  const qC = (await callC('tramela_quote_object_swap', reqC)).quote;
+  const gC = (await callC('tramela_submit_generation', { quote_id: qC.id, request: reqC, approved_total: qC.estimate.total })).generation;
+  await page.goto(`${C.base}/#/generations/${gC.id}`);
+  await page.waitForSelector('[data-state=failed]', { timeout: 20000 });
+  const rejMsg = await page.textContent('.err[role=alert]');
+  step(/provider_input_rejected/.test(rejMsg) && !/UPSTREAM|duration out of range/.test(rejMsg), `rejection shown with local copy only: "${rejMsg}"`);
+  const liveC = (await callC('tramela_list_capabilities', {})).live;
+  step(liveC.committed_usd === '0.00' && liveC.predictions_sent === 1, `after the rejection: committed $${liveC.committed_usd}, requests sent ${liveC.predictions_sent} of 1`);
+  await page.click('#retry-btn');
+  await page.waitForSelector('.confirm');
+  step(/prediction requests \(1\) has been used, rejected requests included/.test(await page.textContent('.confirm')) && await page.isDisabled('#confirm-retry'), 'UI retry is blocked by the used allowance');
+  const retryC = await mcpC.callTool({ name: 'tramela_retry_generation', arguments: { generation_id: gC.id, approved_total: qC.estimate.total } });
+  const q2C = (await callC('tramela_quote_object_swap', { ...reqC, instruction: 'second try' })).quote;
+  const sub2C = await mcpC.callTool({ name: 'tramela_submit_generation', arguments: { quote_id: q2C.id, request: { ...reqC, instruction: 'second try' }, approved_total: q2C.estimate.total } });
+  step(/prediction_limit_reached/.test(retryC.content[0].text) && /prediction_limit_reached/.test(sub2C.content[0].text), 'MCP retry and new submit both refused (prediction_limit_reached)');
+  await mcpC.close();
+  await sleep(1500);
+  step(fakeC.count('POST', '/v1/predictions') === 1, `exactly one create request reached fake Pruna (${fakeC.count('POST', '/v1/predictions')})`);
+  await page.click('#live-status');
+  step(/Requests sent\s*1 of 1 allowed/.test(await page.textContent('#details-body')), 'live details show "Requests sent 1 of 1 allowed"');
 } catch (err) {
   step(false, `smoke aborted: ${err.message}`);
 } finally {
   step(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
-  for (const s of [A, B]) if (s) { if (s.server.exitCode === null) await stop(s.server); rmSync(s.dataDir, { recursive: true, force: true }); }
-  await fakeA.close(); await fakeB.close();
+  for (const s of [A, B, C]) if (s) { if (s.server.exitCode === null) await stop(s.server); rmSync(s.dataDir, { recursive: true, force: true }); }
+  await fakeA.close(); await fakeB.close(); await fakeC.close();
+  const offOrigin = [fakeA, fakeB, fakeC].reduce((n, f) => n + f.elsewhereRequests.length, 0);
+  step(offOrigin === 0, 'no request reached any other origin');
 }
 console.log(failures ? `\nLive browser smoke (fake Pruna): ${failures} step(s) FAILED` : '\nLive browser smoke (fake Pruna): all steps passed');
 process.exit(failures ? 1 : 0);

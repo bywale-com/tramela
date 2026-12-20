@@ -73,6 +73,7 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 **V10. Privacy.**
 - Uploaded media and live outputs are stored only under the local data directory and sent only to Pruna.
 - No uploaded byte, Pruna file or delivery URL, or API key appears in logs, API responses, MCP responses, the repo or the evidence.
+- No upstream free text from Pruna is stored or shown; the key never leaves the configured origin, and redirects are not followed (E12).
 
 **V11. Live smoke (limited to the approved spend; see P1).**
 - **Approved (PM checkpoint, 20 Dec 2026):** exactly **one** Pruna `p-video-replace` prediction at **720p**, at most **US$0.30 before tax**. That is at most 10 billable seconds at $0.03/s. No retry, no second prediction, no top-up, no other model or resolution.
@@ -131,7 +132,7 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 | `PRUNA_API_KEY` | unset | The key, sent in the `apikey` header. Where a network proxy injects the key (as in the cloud build environment), set a placeholder such as `proxy-injected`. |
 | `TRAMELA_LIVE_BUDGET_USD` | `0` | The live spending cap for this data directory. `0` disables live engines entirely. |
 | `TRAMELA_LIVE_ENGINES` | all Pruna engines | Comma-separated live engines this process may submit to, each optionally pinned to one resolution (`pruna:p-video-replace@720p`). Others are shown as disabled ("not enabled for this run"). |
-| `TRAMELA_LIVE_MAX_PREDICTIONS` | `0` (no limit) | Maximum Pruna predictions ever committed in this data directory, failed ones included. Checked with the budget in the same transaction. |
+| `TRAMELA_LIVE_MAX_PREDICTIONS` | `0` (no limit) | Maximum Pruna create requests ever sent from this data directory. Rejected, failed and released attempts are included; upload failures before the create step are not. Checked with the budget in the same transaction. |
 | `TRAMELA_PRUNA_BASE_URL` | `https://api.pruna.ai` | Overridden by tests to point at the fake server. |
 | `TRAMELA_PRUNA_POLL_MS` | `3000` | Pruna recommends polling every 2–5 s for video. |
 | `TRAMELA_PRUNA_TIMEOUT_MIN` | `30` | Poll deadline. |
@@ -208,7 +209,8 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 | E8 | Duration comes from a built-in MP4/MOV parser. There is no ffmpeg runtime dependency. | Keeps `npm ci && npm start` working on any machine Dots uses. |
 | E9 | Pruna's safety filter stays on (its default). The copyright filter stays off (its default). | Disabling safety filters is a policy decision for the founder. |
 | E10 | The v0.3 work goes on a dedicated branch, `claude/tramela-v0.3`, stacked on v0.1. Its draft PR targets the v0.1 branch. | One packet per branch (BUILD-PROCESS § 6). The diff stays readable while v0.1 is still unverified. |
-| E11 | Live spend is limited by three independent checks: the budget, an engine allowlist and a prediction-count cap. | PM checkpoint: the approval is one prediction of one model. A budget alone would allow a second, shorter clip or a retry. |
+| E11 | Live spend is limited by three independent checks: the budget, an engine allowlist and a prediction-count cap. | PM checkpoint: the approval is one prediction of one model. A budget alone would allow a second, shorter clip or a retry. **QA rework (PR #2):** the request count is separate from money. A definitive rejection releases the estimated money but still uses the allowance, so a rejected request can't be followed by a second one. |
+| E12 | The Pruna adapter keeps only allowlisted structured fields, writes all error copy locally, sends the key only to the configured origin, and never follows redirects. | QA rework (PR #2), before any live smoke. Upstream free text can't reach the database, UI or MCP; a redirect can't move the key or the download to another host. Consequence: if Pruna's delivery endpoint redirects to a CDN, the download fails (`provider_output_lost`) rather than being followed. See EVIDENCE §7. |
 
 ## 9. Open decisions
 
@@ -219,4 +221,5 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 | P3 | Pruna Terms § 10(h): AI-generated disclosure where law or platforms require it. How Tramela labels outputs for creators (v0.3 labels them in the UI and manifest only). | Founder | Customer release |
 | P4 | Model licences: p-video-replace and p-video-animate are LTX-2 based (their own licence). p-video-2-pro is under the MiniMax H3 terms (Terms § 7.2), which must be passed on to Tramela's users. A commercial-use review is needed before offering to other creators. | Founder | Customer release |
 | P5 | Whether a 2-person, left-to-right mapping is good enough, or creators need per-frame targeting. | Dots / client zero | v0.6 scope |
+| P6 | If Pruna's delivery endpoint answers with a redirect (for example to a CDN), Tramela refuses it (E12) and the one approved run would end `provider_output_lost` after being charged. Before the live run: confirm from Pruna's docs or support that `generation_url` serves bytes directly, or approve a narrow exception (follow one redirect, without the API key, only to named https hosts). | PM / founder | V11 live run |
 | OD1, OD4, OD5, OD6 | Carried over from v0.1 (auth, retention, upload rights UX for customers, pricing). | Founder | Hosting / release |
