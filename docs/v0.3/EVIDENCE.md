@@ -80,7 +80,7 @@ npm run smoke:browser
 
 ## 6. Steps for the one authorized live run (not yet done)
 
-**Preconditions:** independent QA of PR #2 passes, and open decision P6 (delivery redirects) is settled. Run on a machine with the Pruna key. Media and the key never go into the repo, GitHub or the conversation. The clip must be **≤ 10 s**; at $0.03/s, 10 s is exactly $0.30. The one allowed request is used even if Pruna rejects it, so check the clip (MP4/MOV, ≥ 1 s) and the reference before submitting.
+**Preconditions:** P6 is settled (founder: keep refusing redirects; Pruna confirms `generation_url` serves the video directly). The founder asked to proceed to the live test on 20 Dec 2026; Travis's independent retest of PR #2 runs in parallel. Run on a machine with the Pruna key. Media and the key never go into the repo, GitHub or the conversation. The clip must be **≤ 10 s**; at $0.03/s, 10 s is exactly $0.30. The one allowed request is used even if Pruna rejects it, so check the clip (MP4/MOV, ≥ 1 s) and the reference before submitting.
 
 ```bash
 export PRUNA_API_KEY=... TRAMELA_LIVE_BUDGET_USD=0.30 TRAMELA_LIVE_ENGINES=pruna:p-video-replace@720p TRAMELA_LIVE_MAX_PREDICTIONS=1
@@ -100,7 +100,7 @@ npm start
 
 - **No real Pruna call.** The request and response shapes follow docs.api.pruna.ai as read on 20 Dec 2026. Field names (`images`, `instruction_prompt`, `save_audio`, `ignore_audio`, `seed`, `generation_url`, the moderation object) are unverified against the live API until the authorized run.
 - **The key is unverified.** The earlier 404 check could not tell a valid key from an invalid one.
-- **Delivery redirects (open decision P6, blocks the live run).** Tramela now refuses every redirect (E12). If the real `generation_url` redirects (for example to a CDN), the one approved run would be charged and then end `provider_output_lost` after the 10-minute download window. Before the live run, confirm that `generation_url` serves the bytes directly, or approve a narrow exception.
+- **Delivery redirects (P6, settled).** Tramela refuses every redirect (E12); per the founder, Pruna confirms `generation_url` serves the video directly. Not yet observed live.
 - **Strict allowlists may hide new Pruna fields.** An unexpected status value is stored as `unknown` and polled until the timeout. Moderation categories outside `^[a-z][a-z0-9_]{0,39}$` are dropped, not shown.
 - If Pruna ever returns a file `urls.get` off the configured API, Tramela substitutes the documented `/v1/files/{id}` path. That fallback is unverified against the live API.
 - Fake Pruna returns the v0.1 mock output video (which has "MOCK OUTPUT" burned in) as its "result". That is expected and proves plumbing only.
