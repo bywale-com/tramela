@@ -74,8 +74,13 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 - Uploaded media and live outputs are stored only under the local data directory and sent only to Pruna.
 - No uploaded byte, Pruna file or delivery URL, or API key appears in logs, API responses, MCP responses, the repo or the evidence.
 
-**V11. Live smoke (gated on the founder's spend approval).**
-- One live run per Pruna engine, on a short rights-cleared clip, reaches Ready via MCP, appears in the UI, and is recorded in EVIDENCE with prediction ID, timings and estimated cost.
+**V11. Live smoke (limited to the approved spend; see P1).**
+- **Approved (PM checkpoint, 20 Dec 2026):** exactly **one** Pruna `p-video-replace` prediction at **720p**, at most **US$0.30 before tax**. That is at most 10 billable seconds at $0.03/s. No retry, no second prediction, no top-up, no other model or resolution.
+- The run is configured so Tramela itself refuses anything beyond that: `TRAMELA_LIVE_BUDGET_USD=0.30`, `TRAMELA_LIVE_ENGINES=pruna:p-video-replace`, `TRAMELA_LIVE_MAX_PREDICTIONS=1`. The source clip is at most 10 s.
+- If a prediction already exists (it reached Pruna, recorded or not), it is **recovered by its prediction ID** and its artifact downloaded. Nothing is submitted again. A `provider_submit_unknown` outcome is checked on the Pruna dashboard, not retried.
+- The one result reaches Ready via MCP and appears in the UI. After a restart, the browser and MCP both read the **same locally saved MP4** (same asset ID and SHA-256) with no further Pruna request. EVIDENCE records prediction ID, timings, estimated cost and the SHA-256, never the media, file or delivery URLs, or the key.
+- **`p-video-2-pro-replace` is proved only against fake Pruna.** Its live test is recorded as **not run** unless separately authorized.
+- Real input and output media and credentials stay out of the repo, GitHub and the session conversation.
 - **Quality is judged by Dots, client zero or the founder, outside acceptance.** v0.3 passes on plumbing and cost visibility, not on output quality.
 
 ## 2. Scope and non-goals
@@ -88,7 +93,7 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 - Building the instruction from the figure mapping, plus an optional free-text instruction and an optional seed.
 - Provider failure mapping, explicit re-approved retry, and restart-safe polling.
 - A fake Pruna server for automated tests (no test ever calls the real API).
-- One gated live smoke per engine.
+- One authorized live smoke: a single `p-video-replace` 720p prediction (V11). Both engines are implemented and proved against fake Pruna.
 
 ### Non-goals (v0.3)
 
@@ -125,6 +130,8 @@ Tramela **never automatically re-submits** a Pruna prediction. Retrying a failed
 | --- | --- | --- |
 | `PRUNA_API_KEY` | unset | The key, sent in the `apikey` header. Where a network proxy injects the key (as in the cloud build environment), set a placeholder such as `proxy-injected`. |
 | `TRAMELA_LIVE_BUDGET_USD` | `0` | The live spending cap for this data directory. `0` disables live engines entirely. |
+| `TRAMELA_LIVE_ENGINES` | all Pruna engines | Comma-separated live engines this process may submit to. Others are shown as disabled ("not enabled for this run"). |
+| `TRAMELA_LIVE_MAX_PREDICTIONS` | `0` (no limit) | Maximum Pruna predictions ever committed in this data directory, failed ones included. Checked with the budget in the same transaction. |
 | `TRAMELA_PRUNA_BASE_URL` | `https://api.pruna.ai` | Overridden by tests to point at the fake server. |
 | `TRAMELA_PRUNA_POLL_MS` | `3000` | Pruna recommends polling every 2–5 s for video. |
 | `TRAMELA_PRUNA_TIMEOUT_MIN` | `30` | Poll deadline. |
@@ -173,7 +180,7 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 
   Tests assert that the real host is never contacted.
 - **Upload tests** use the synthetic v0.1 fixtures and generated invalid files: truncated MP4, too long, wrong type.
-- **Live smoke:** a short clip supplied and rights-cleared by Dots or the founder. **It is never committed.**
+- **Live smoke:** exactly the one approved prediction (V11): `p-video-replace`, 720p, a clip of at most 10 s supplied and rights-cleared by Dots or the founder. **Neither the clip nor the output is ever committed or pasted into the conversation.**
 
 ## 7. Delivery evidence
 
@@ -181,7 +188,7 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 - automated test output (fake Pruna);
 - a v0.1 regression run;
 - browser and MCP smoke results for uploads and live engines against the fake server;
-- after spend approval, the live smoke (prediction IDs, timings, estimated cost);
+- the one authorized live smoke (prediction ID, timings, estimated cost, output SHA-256, restart re-read via browser and MCP), and the Pro live test marked **not run**;
 - a person's reconciliation of the estimate against the Pruna dashboard;
 - unverified items.
 
@@ -199,12 +206,13 @@ Live is "configured" only when a key **and** a budget greater than zero are set.
 | E8 | Duration comes from a built-in MP4/MOV parser. There is no ffmpeg runtime dependency. | Keeps `npm ci && npm start` working on any machine Dots uses. |
 | E9 | Pruna's safety filter stays on (its default). The copyright filter stays off (its default). | Disabling safety filters is a policy decision for the founder. |
 | E10 | The v0.3 work goes on a dedicated branch, `claude/tramela-v0.3`, stacked on v0.1. Its draft PR targets the v0.1 branch. | One packet per branch (BUILD-PROCESS § 6). The diff stays readable while v0.1 is still unverified. |
+| E11 | Live spend is limited by three independent checks: the budget, an engine allowlist and a prediction-count cap. | PM checkpoint: the approval is one prediction of one model. A budget alone would allow a second, shorter clip or a retry. |
 
 ## 9. Open decisions
 
 | # | Question | Owner | Blocks |
 | --- | --- | --- | --- |
-| P1 | **Live smoke budget:** the dollar cap for v0.3 testing. Suggested: $10 for plumbing smoke, more for Dots' quality runs. | Founder | V11 |
+| P1 | **Live smoke budget.** *Partly settled (PM checkpoint, 20 Dec 2026):* one `p-video-replace` 720p prediction, max US$0.30 before tax, no retry or top-up. The earlier $10 suggestion is **not approved**. Still open: any further live spend (a Pro live test, Dots' quality runs). | Founder | Further live runs |
 | P2 | Pruna Terms § 12: Pruna may use the customer's name and logo as a commercial reference by default. Opt out? | Founder | Nothing technical |
 | P3 | Pruna Terms § 10(h): AI-generated disclosure where law or platforms require it. How Tramela labels outputs for creators (v0.3 labels them in the UI and manifest only). | Founder | Customer release |
 | P4 | Model licences: p-video-replace and p-video-animate are LTX-2 based (their own licence). p-video-2-pro is under the MiniMax H3 terms (Terms § 7.2), which must be passed on to Tramela's users. A commercial-use review is needed before offering to other creators. | Founder | Customer release |

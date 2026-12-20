@@ -6,7 +6,7 @@
 
 - **Live status line (nav footer).** It replaces "Mock provider · local workspace":
   - not configured: `MOCK` tag + "Mock only · live provider not configured";
-  - configured: `LIVE` tag (terracotta outline) + "Pruna · $1.23 of $10.00 used". Clicking it opens the details panel with the budget breakdown.
+  - configured: `LIVE` tag (terracotta outline) + "Pruna · $0.00 of $0.30 used". Clicking it opens the details panel with the budget breakdown.
 - **Labelling rule.** Mock outputs keep the amber **MOCK** tag and caption. Live outputs get a neutral **AI-generated** tag and the caption "AI-generated with Pruna <model>." Never both.
 - **Money.** Live amounts are shown as USD with 2 decimals and the word "about", because they are estimates of a third party's charge.
 
@@ -56,8 +56,8 @@
 
 - A **LIVE ESTIMATE** tag (terracotta outline) followed by "charged to your Pruna account".
 - The total, for example **about $0.84 USD**, with the breakdown "8.4 s → 9 billable s × $0.10/s · p-video-2-pro-replace · 768p".
-- A budget line: "Budget after this run: about $8.32 of $10.00 left."
-- If it is over budget: a red line "This would exceed the live budget ($10.00). Raise TRAMELA_LIVE_BUDGET_USD or choose a cheaper engine." Submit stays disabled.
+- A budget line: "Budget after this run: about $0.18 of $0.30 left."
+- If it is over budget: a red line "This would exceed the live budget ($0.30). Raise TRAMELA_LIVE_BUDGET_USD or choose a cheaper engine." Submit stays disabled.
 - An approval checkbox (required for live, absent for mock): "I approve a charge of about $0.84 to the Pruna account." It is unticked on every new estimate. **Approve & submit** is enabled only when the estimate is current *and* the box is ticked. Editing inputs after ticking clears the tick, along with the existing Out of date behaviour.
 - The expiry countdown and the Out of date / Expired states work exactly as in v0.1.
 

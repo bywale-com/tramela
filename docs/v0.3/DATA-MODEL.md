@@ -67,7 +67,7 @@ Owner: `services/spend`.
 - Every other outcome stays `committed`, failures included (PRD E6).
 - **Committed spend** = the sum of `estimated_micros` where status ≠ `released`.
 
-The budget itself is configuration (`TRAMELA_LIVE_BUDGET_USD`) and is not stored.
+The budget, engine allowlist and prediction cap are configuration (`TRAMELA_LIVE_BUDGET_USD`, `TRAMELA_LIVE_ENGINES`, `TRAMELA_LIVE_MAX_PREDICTIONS`) and are not stored. The prediction count is the number of ledger rows that are not `released`.
 
 ## 3. Object storage keys (additions)
 
