@@ -1,0 +1,90 @@
+{
+  "notice": "All fixtures are synthetic (ffmpeg colour fields, boxes and text), contain no people or third-party material, and are dedicated to the public domain (CC0 1.0). Regenerate with fixtures/generate.sh.",
+  "fixtures": [
+    {
+      "fixture_key": "two-figures",
+      "kind": "source_video",
+      "label": "Two figures",
+      "file": "two-figures.mp4",
+      "poster": "two-figures.poster.png",
+      "media_type": "video/mp4",
+      "metadata": {
+        "duration_s": 4,
+        "width": 640,
+        "height": 360,
+        "figures": [
+          {
+            "key": "fig_a",
+            "label": "Figure A",
+            "position": "left"
+          },
+          {
+            "key": "fig_b",
+            "label": "Figure B",
+            "position": "right"
+          }
+        ]
+      },
+      "sha256": "bd9904142335c2d2ac5e1b01b0c5fee4c8d51eeb86b159837c64465876b656df",
+      "byte_size": 8538,
+      "poster_sha256": "f46d101b2f78e966ac4fdf6b37c52bb5b6910774f80802269b6acc7e3c88faf1"
+    },
+    {
+      "fixture_key": "failure-drill",
+      "kind": "source_video",
+      "label": "Failure drill",
+      "file": "failure-drill.mp4",
+      "poster": "failure-drill.poster.png",
+      "media_type": "video/mp4",
+      "metadata": {
+        "duration_s": 4,
+        "width": 640,
+        "height": 360,
+        "figures": [
+          {
+            "key": "fig_a",
+            "label": "Figure A",
+            "position": "center"
+          }
+        ],
+        "mock_behavior": "fail_first_attempt"
+      },
+      "sha256": "1a1b961861b0cd097c141bb75e7e33fbe43ea8a7c7cd04bd0dcbb4ac64f1a084",
+      "byte_size": 7648,
+      "poster_sha256": "72781c52ce6d560c9d865a3307bfff2b8b306f3af880d2751462f25731492887"
+    },
+    {
+      "fixture_key": "ember",
+      "kind": "reference_image",
+      "label": "Ember",
+      "file": "ref-ember.png",
+      "media_type": "image/png",
+      "metadata": {
+        "width": 256,
+        "height": 256
+      },
+      "sha256": "934ad62491d9d9cf5d8b79053025c477a4dd342abdfba20997641569b803f3a6",
+      "byte_size": 1999
+    },
+    {
+      "fixture_key": "moss",
+      "kind": "reference_image",
+      "label": "Moss",
+      "file": "ref-moss.png",
+      "media_type": "image/png",
+      "metadata": {
+        "width": 256,
+        "height": 256
+      },
+      "sha256": "0c14cf9f718c31e1d83e865b3086bd2d071176112a0889f86e7e3ac3e0b37552",
+      "byte_size": 2341
+    }
+  ],
+  "provider_templates": {
+    "mock-output-template": {
+      "file": "mock-output.mp4",
+      "poster": "mock-output.poster.png",
+      "media_type": "video/mp4"
+    }
+  }
+}

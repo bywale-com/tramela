@@ -188,6 +188,10 @@ If the quote has already been consumed, the response is the existing generation 
 | D7 | Local only: binds `127.0.0.1`. No auth in v0.1. `/mcp` validates the Host header (DNS-rebinding protection). `/api` writes require an `X-Tramela-Client` header (CSRF guard). | Safe for local verification with no credentials to manage. Real auth is OD1. |
 | D8 | Mock estimate rate: `0.05 MOCK-USD/second` of source footage. It is labelled mock everywhere and corresponds to no real price. | Exercises the estimate and approval path without implying real pricing. |
 | D9 | Inter is served locally from the `@fontsource-variable/inter` package (OFL). Icons are small hand-drawn outline SVGs. | No runtime calls to font CDNs. |
+| D10 | *(build)* MCP tools are namespaced `tramela_*`. Asset bytes are also readable as the MCP resource template `tramela://assets/{asset_id}`. | Avoids tool-name collisions in clients with many servers. Resources give clients a second standard way to retrieve outputs. |
+| D11 | *(build)* The default data directory is `<repo>/var`, whatever the working directory (overridable via `TRAMELA_DATA_DIR`). | MCP clients launch stdio servers from arbitrary directories. Anchoring the path keeps the stdio server and `npm start` on the same history. |
+| D12 | *(build)* Playwright is not a project dependency. `npm run smoke:browser` resolves it from the project, then from the global npm root. | Avoids pulling a browser download into `npm install` for people who only run the app. The smoke script is a verification tool. |
+| D13 | *(build)* The browser smoke treats `ERR_CONNECTION_REFUSED` console messages as expected **only** during its deliberate kill/restart window. Every other console error fails the smoke. | The outage is induced on purpose to test O10 and the connection banner. |
 
 ## 8. Open decisions
 
