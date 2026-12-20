@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tramela</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main-title">Skip to content</a>
+  <div class="shell">
+    <nav class="nav" aria-label="Primary">
+      <div class="brand">Tramela <span class="ver">v0.1</span></div>
+      <ul class="nav-list">
+        <li><a class="nav-item" href="#/swap" data-route="swap"><span class="ico" data-icon="swap"></span><span class="lbl">Object Swap</span></a></li>
+        <li><a class="nav-item" href="#/history" data-route="history"><span class="ico" data-icon="history"></span><span class="lbl">History</span></a></li>
+        <li><a class="nav-item" href="#/library" data-route="library"><span class="ico" data-icon="library"></span><span class="lbl">Library</span></a></li>
+      </ul>
+      <div class="nav-group" id="later-label">Later</div>
+      <ul class="nav-list" aria-labelledby="later-label">
+        <li class="nav-item disabled" aria-disabled="true" title="Planned capability. Not available yet."><span class="ico" data-icon="motion"></span><span class="lbl">Motion Transfer<small>Not in v0.1</small></span></li>
+        <li class="nav-item disabled" aria-disabled="true" title="Planned capability. Not available yet."><span class="ico" data-icon="prompt"></span><span class="lbl">Prompt-to-Video<small>Not in v0.1</small></span></li>
+      </ul>
+      <div class="nav-foot"><span class="tag mock">MOCK</span><span class="lbl">Mock provider · local workspace</span></div>
+    </nav>
+
+    <main class="work" id="main">
+      <header class="work-head">
+        <h1 id="main-title" tabindex="-1">Tramela</h1>
+        <div class="head-actions">
+          <div class="seg theme" role="radiogroup" aria-label="Theme">
+            <button type="button" role="radio" data-theme-opt="system" aria-checked="true">System</button>
+            <button type="button" role="radio" data-theme-opt="light" aria-checked="false">Light</button>
+            <button type="button" role="radio" data-theme-opt="dark" aria-checked="false">Dark</button>
+          </div>
+          <button type="button" class="btn ghost icon-btn" id="details-toggle" aria-controls="details" aria-expanded="true" title="Toggle details (\)"><span class="ico" data-icon="panel"></span><span class="lbl">Details</span></button>
+        </div>
+      </header>
+      <div id="conn-banner" class="banner" role="status" hidden></div>
+      <div id="view" class="view"></div>
+    </main>
+
+    <aside class="details" id="details" aria-label="Details">
+      <div class="details-head"><span>Details</span><button type="button" class="btn ghost icon-btn" id="details-close" title="Close details"><span class="ico" data-icon="close"></span><span class="sr">Close details</span></button></div>
+      <div id="details-body" class="details-body"></div>
+    </aside>
+  </div>
+  <div id="live" class="sr" aria-live="polite"></div>
+</body>
+</html>

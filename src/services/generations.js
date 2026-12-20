@@ -1,0 +1,175 @@
+import { newId } from '../core/ids.js';
+import { iso } from '../core/clock.js';
+import { notFound, invalidState, TramelaError, validationFailed } from '../core/errors.js';
+import { toMicros } from '../core/canonical.js';
+import { tx } from '../store/db.js';
+import { CAPABILITY } from '../capabilities/object-swap.js';
+
+export function createGenerations({ db, clock, config, assets, quotes, events }) {
+  const byId = db.prepare('SELECT * FROM generations WHERE workspace_id = ? AND id = ?');
+  const byKey = db.prepare('SELECT * FROM generations WHERE workspace_id = ? AND idempotency_key = ?');
+  const attemptsFor = db.prepare('SELECT * FROM attempts WHERE generation_id = ? ORDER BY number');
+  const outputsFor = db.prepare("SELECT * FROM assets WHERE workspace_id = ? AND generation_id = ? ORDER BY kind DESC, created_at");
+  const inputsFor = db.prepare('SELECT * FROM generation_inputs WHERE generation_id = ? ORDER BY role DESC, figure');
+
+  function labelOf(ctx, assetId) {
+    return assets.get(ctx, assetId)?.label ?? assetId;
+  }
+
+  function summary(ctx, row) {
+    const request = JSON.parse(row.request_json);
+    const source = assets.get(ctx, request.source_asset_id);
+    const figureLabel = (key) => source?.metadata.figures?.find((f) => f.key === key)?.label ?? key;
+    return {
+      id: row.id,
+      capability: row.capability,
+      state: row.state,
+      progress: row.progress,
+      origin: row.origin,
+      origin_client: row.origin_client,
+      source: source ? { id: source.id, label: source.label, poster_url: source.poster_url } : null,
+      summary: request.mappings
+        .map((m) => (m.action === 'replace' ? `Replace ${figureLabel(m.figure)} with ${labelOf(ctx, m.reference_asset_id)}` : `Preserve ${figureLabel(m.figure)}`))
+        .join(' · '),
+      error: row.error_code ? { code: row.error_code, message: row.error_message } : null,
+      attempt_count: row.attempt_count,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      completed_at: row.completed_at,
+    };
+  }
+
+  function view(ctx, row) {
+    const src = assets.get(ctx, JSON.parse(row.request_json).source_asset_id);
+    const figLabel = (k) => src?.metadata.figures?.find((f) => f.key === k)?.label ?? k;
+    return {
+      ...summary(ctx, row),
+      quote_id: row.quote_id,
+      request: JSON.parse(row.request_json),
+      request_hash: row.request_hash,
+      estimate: JSON.parse(row.estimate_json),
+      idempotency_key_present: !!row.idempotency_key,
+      inputs: inputsFor.all(row.id).map((i) => {
+        const a = assets.get(ctx, i.asset_id);
+        return { role: i.role, figure: i.figure || null, figure_label: i.figure ? figLabel(i.figure) : null, asset_id: i.asset_id, label: a?.label, sha256: a?.sha256, poster_url: a?.poster_url, content_url: a?.content_url };
+      }),
+      attempts: attemptsFor.all(row.id).map((a) => ({
+        id: a.id,
+        number: a.number,
+        state: a.state,
+        progress: a.progress,
+        provider: a.provider,
+        started_at: a.started_at,
+        finished_at: a.finished_at,
+        error: a.error_code ? { code: a.error_code, message: a.error_message } : null,
+      })),
+      outputs: outputsFor.all(ctx.workspaceId, row.id).map((r) => {
+        const a = assets.view(r);
+        return { asset_id: a.id, kind: a.kind, label: a.label, media_type: a.media_type, byte_size: a.byte_size, sha256: a.sha256, attempt_id: a.attempt_id, uri: a.uri, content_url: a.content_url, poster_url: a.poster_url, is_mock: true };
+      }),
+      events: events.listForGeneration(ctx.workspaceId, row.id),
+    };
+  }
+
+  function getRow(ctx, id) {
+    const row = byId.get(ctx.workspaceId, id);
+    if (!row) throw notFound('generation', id);
+    return row;
+  }
+
+  return {
+    get(ctx, id) {
+      return view(ctx, getRow(ctx, id));
+    },
+
+    list(ctx, { limit = 50, origin, state } = {}) {
+      const where = ['workspace_id = ?'];
+      const args = [ctx.workspaceId];
+      if (origin) { where.push('origin = ?'); args.push(origin); }
+      if (state) { where.push('state = ?'); args.push(state); }
+      const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+      return db.prepare(`SELECT * FROM generations WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ${n}`).all(...args).map((r) => summary(ctx, r));
+    },
+
+    /** Explicit submit against an approved quote (PRD §4 Submit). */
+    submit(ctx, { quote_id, request, approved_total, idempotency_key } = {}) {
+      const errs = [];
+      if (typeof quote_id !== 'string' || !quote_id) errs.push({ field: 'quote_id', message: 'is required' });
+      if (approved_total === undefined || approved_total === null) errs.push({ field: 'approved_total', message: 'is required (the estimate total you approve, e.g. "0.20")' });
+      else if (toMicros(approved_total) === null) errs.push({ field: 'approved_total', message: 'must be a decimal amount like "0.20"' });
+      if (idempotency_key !== undefined && idempotency_key !== null && (typeof idempotency_key !== 'string' || !idempotency_key.length || idempotency_key.length > 128)) {
+        errs.push({ field: 'idempotency_key', message: 'must be a string of 1–128 characters' });
+      }
+      if (request === undefined) errs.push({ field: 'request', message: 'is required (the same request that was quoted)' });
+      if (errs.length) throw validationFailed(errs);
+
+      const key = idempotency_key || null;
+      const { source, references, hash } = quotes.normalize(ctx, request);
+
+      return tx(db, () => {
+        const q = quotes.row(ctx, quote_id);
+        if (!q) throw notFound('quote', quote_id);
+
+        if (key) {
+          const prior = byKey.get(ctx.workspaceId, key);
+          if (prior && prior.quote_id !== q.id) {
+            throw new TramelaError('idempotency_conflict', 'This idempotency key was already used for a different quote.', { status: 409 });
+          }
+        }
+        if (hash !== q.request_hash) {
+          throw new TramelaError('quote_mismatch', 'The request does not match the quoted request. Get a new estimate.', { status: 409 });
+        }
+        if (toMicros(approved_total) !== q.total_micros) {
+          throw new TramelaError('estimate_mismatch', `The approved total does not match the estimate (${JSON.parse(q.estimate_json).total}). Get a new estimate.`, { status: 409 });
+        }
+        if (q.generation_id) {
+          const existing = getRow(ctx, q.generation_id);
+          events.record(ctx, { type: 'generation.deduplicated', generationId: existing.id, quoteId: q.id });
+          return { generation: view(ctx, existing), deduplicated: true };
+        }
+        const now = clock.now();
+        if (now >= Date.parse(q.expires_at)) {
+          throw new TramelaError('quote_expired', 'This estimate has expired. Get a new estimate.', { status: 409 });
+        }
+
+        const genId = newId('gen');
+        const ts = iso(now);
+        db.prepare(`INSERT INTO generations (id, workspace_id, capability, quote_id, request_json, request_hash, estimate_json, approved_total_micros, idempotency_key, state, progress, origin, origin_client, attempt_count, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, 1, ?, ?)`)
+          .run(genId, ctx.workspaceId, CAPABILITY, q.id, q.request_json, q.request_hash, q.estimate_json, q.total_micros, key, ctx.surface, ctx.client, ts, ts);
+        const addInput = db.prepare('INSERT INTO generation_inputs (generation_id, asset_id, role, figure) VALUES (?, ?, ?, ?)');
+        addInput.run(genId, source.id, 'source', '');
+        for (const r of references) addInput.run(genId, r.asset.id, 'reference', r.figure);
+        insertAttempt(genId, 1, now);
+        const consumed = db.prepare('UPDATE quotes SET generation_id = ?, consumed_at = ? WHERE id = ? AND generation_id IS NULL').run(genId, ts, q.id);
+        if (consumed.changes !== 1) throw invalidState('Quote was consumed concurrently.');
+        events.record(ctx, { type: 'generation.submitted', generationId: genId, quoteId: q.id, to: 'queued', detail: { approved_total: JSON.parse(q.estimate_json).total, mock: true, request_hash: hash } });
+        return { generation: view(ctx, getRow(ctx, genId)), deduplicated: false };
+      });
+    },
+
+    /** Retry a failed generation: new attempt, same approval (PRD D5). */
+    retry(ctx, id) {
+      return tx(db, () => {
+        const row = getRow(ctx, id);
+        if (row.state === 'ready') throw invalidState('This generation is already ready; there is nothing to retry.');
+        if (row.state !== 'failed') return { generation: view(ctx, row), deduplicated: true };
+        const now = clock.now();
+        const n = row.attempt_count + 1;
+        const upd = db.prepare(`UPDATE generations SET state = 'queued', progress = 0, error_code = NULL, error_message = NULL, attempt_count = ?, updated_at = ?
+          WHERE id = ? AND state = 'failed'`).run(n, iso(now), row.id);
+        if (upd.changes !== 1) return { generation: view(ctx, getRow(ctx, id)), deduplicated: true };
+        insertAttempt(row.id, n, now);
+        events.record(ctx, { type: 'generation.retried', generationId: row.id, from: 'failed', to: 'queued', detail: { attempt: n } });
+        return { generation: view(ctx, getRow(ctx, id)), deduplicated: false };
+      });
+    },
+  };
+
+  function insertAttempt(genId, number, now) {
+    const id = newId('att');
+    db.prepare(`INSERT INTO attempts (id, generation_id, number, state, provider, provider_job_ref, progress, not_before, created_at)
+      VALUES (?, ?, ?, 'queued', 'mock', ?, 0, ?, ?)`).run(id, genId, number, `mock-${id}`, iso(now + config.mockQueueMs), iso(now));
+    return id;
+  }
+}
