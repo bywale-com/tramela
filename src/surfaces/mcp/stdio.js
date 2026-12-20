@@ -10,7 +10,7 @@ app.worker.start();
 const server = createMcpServer(app);
 await server.connect(new StdioServerTransport());
 console.error(`[tramela-stdio] MCP server ready (data: ${app.config.dataDir})`);
-const shutdown = () => { app.close(); process.exit(0); };
+const shutdown = () => { app.close().finally(() => process.exit(0)); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 process.stdin.on('close', shutdown);

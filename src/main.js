@@ -19,7 +19,7 @@ async function shutdown(sig) {
   log(`${sig} received, stopping`);
   app.worker.stop();
   await http.close();
-  app.close();
+  await app.close();
   process.exit(0);
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
