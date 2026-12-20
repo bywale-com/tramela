@@ -419,3 +419,56 @@ test('V10 QA: the client refuses unsafe base URLs and off-origin targets before 
   assert.deepEqual(fake.elsewhereRequests, []);
   assert.equal(fake.requests.length, 0);
 });
+
+test('V10: provider ids may contain dots (real Pruna file ids do) but never "." / ".." segments', async () => {
+  const { ID_RE } = await import('../src/providers/pruna.js');
+  for (const ok of ['abc123', 'a_b-c', '0f3a9c1d2e4b5a6978c0d1e2f3a4b5c6d7e8f90a1b2c3d4e.png', 'x.y.z']) assert.ok(ID_RE.test(ok), ok);
+  for (const bad of ['', '.', '..', '.hidden', 'a..b', 'a/b', 'a b', 'a?b', '../etc', 'a'.repeat(161)]) assert.ok(!ID_RE.test(bad), JSON.stringify(bad));
+});
+
+test('V11 live finding: "succeeded" with no result link is a recoverable lost output, never a resubmit', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { liveMaxPredictions: 1 });
+  const ctx = app.ctx('ui');
+  const op = app.ctx('system', 'recover-cli');
+  const { generation } = submit(app, ctx, liveReq(fixtures(app), 'pruna:p-video-replace', { instruction: '[fake:no-url]' }));
+  await runLive(app, clock, 10_000);
+  const failed = app.services.generations.get(ctx, generation.id);
+  assert.equal(failed.error.code, 'provider_output_lost');
+  assert.match(failed.error.message, /succeeded but returned no result link\. Do not resubmit/);
+  assert.ok(!JSON.stringify(failed).includes('Internal Server Error'), 'upstream message text is not stored');
+  const live = app.services.workspace.live(ctx);
+  assert.notEqual(live.committed_usd, '0.00', 'the job ran, so its estimate stays committed');
+  assert.equal(live.predictions_sent, 1);
+  assert.throws(() => app.services.generations.retry(ctx, generation.id, { approved_total: live.committed_usd }), { code: 'prediction_limit_reached' });
+
+  const [pred] = [...fake.predictions.values()];
+  fake.heal(pred.id); // Pruna later serves the link
+  app.services.generations.recoverPrediction(op, generation.id, pred.id);
+  await runLive(app, clock, 10_000);
+  const g = app.services.generations.get(ctx, generation.id);
+  assert.equal(g.state, 'ready', JSON.stringify(g.error));
+  assert.equal(g.provider.prediction_id, pred.id);
+  assert.equal(fake.count('POST', '/v1/predictions'), 1, 'exactly one create request, ever');
+  assert.equal(ledger(app).length, 1);
+});
+
+test('V11: a succeeded-but-unfetched prediction (older provider_failed rows) can be recovered by its own ID only', async (t) => {
+  const fake = await startFakePruna();
+  t.after(fake.close);
+  const { app, clock } = await liveApp(t, fake, { liveMaxPredictions: 1 });
+  const ctx = app.ctx('ui');
+  const op = app.ctx('system', 'recover-cli');
+  const { generation } = submit(app, ctx, liveReq(fixtures(app), 'pruna:p-video-replace', { instruction: '[fake:no-url]' }));
+  await runLive(app, clock, 10_000);
+  const [pred] = [...fake.predictions.values()];
+  // Simulate a row written before the no-link fix: stored as provider_failed after Pruna said "succeeded".
+  app.db.prepare("UPDATE attempts SET error_code = 'provider_failed' WHERE generation_id = ?").run(generation.id);
+  assert.throws(() => app.services.generations.recoverPrediction(op, generation.id, 'some-other-id'), { code: 'invalid_state' });
+  fake.heal(pred.id);
+  app.services.generations.recoverPrediction(op, generation.id, pred.id);
+  await runLive(app, clock, 10_000);
+  assert.equal(app.services.generations.get(ctx, generation.id).state, 'ready');
+  assert.equal(fake.count('POST', '/v1/predictions'), 1);
+});

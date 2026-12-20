@@ -1,6 +1,6 @@
 # Tramela v0.3: Evidence
 
-**Packet:** v0.3 · Branch `claude/tramela-v0.3`, stacked on v0.1 (`claude/compassionate-carson-4sebx3`) · Status: **implementation verified against fake Pruna; the one authorized live run has NOT been made.** Not ready for release until Travis independently checks both surfaces.
+**Packet:** v0.3 · Branch `claude/tramela-v0.3`, stacked on v0.1 (`claude/compassionate-carson-4sebx3`) · Status: **implementation verified against fake Pruna. The one authorized live prediction was sent on 20 Dec 2026: Pruna ran it and reported success, but returned no result link, so no output exists locally yet (§6).** Not ready for release until Travis independently checks both surfaces.
 
 ## 1. Branch and commits
 
@@ -13,11 +13,12 @@
 | `299aff4` | UI: uploads, engine selector, live estimate and approval, live run states, retry confirmation; `smoke:live` |
 | `7e6fce0` | First evidence (independently retested by QA: 27/27 and fake-Pruna smoke passed) |
 | `90eca8e` | **QA rework:** request allowance separated from spend; Pruna adapter hardened (allowlisted fields, local error copy, configured origin only, no redirects); regressions and smoke phase C |
+| next commit | **Live-run fixes:** dotted Pruna file IDs accepted; "succeeded with no result link" is a recoverable `provider_output_lost`; recovery accepts a succeeded-but-unfetched prediction by its own ID; 3 regressions; live-run record (§6) |
 
 ## 2. What is and isn't authorized
 
 - **Approved (PM checkpoint, 20 Dec 2026):** one Pruna `p-video-replace` prediction at 720p, at most US$0.30 before tax. No retry, top-up or other model. The earlier $10 suggestion is not approved.
-- **Status:** **no request has been sent to the real Pruna API by this build.** The only call to Pruna from this session was earlier: a free status lookup on a made-up prediction ID. It returned 404 and verified nothing about the key.
+- **Status:** **the one approved prediction has been sent (§6). The allowance is used up: `predictions_sent` 1 of 1, $0.24 committed.** No further prediction will be sent without new authorization. Other calls to Pruna were free: file uploads, status reads, and one 1×1-pixel test upload to learn the upload reply's field names.
 - **`p-video-2-pro-replace` live test: NOT RUN.** It needs separate authorization. Both engines are proved against fake Pruna only.
 - The container used for this work has no `PRUNA_API_KEY` or `TRAMELA_LIVE_BUDGET_USD` set, so live mode cannot turn on by accident.
 
@@ -78,7 +79,29 @@ npm run smoke:browser
 | V10 redaction | API key, Pruna file URLs and delivery URLs absent from the stored attempts, the generation view and server output |
 | v0.1 O1–O12 | unchanged tests and smokes pass |
 
-## 6. Steps for the one authorized live run (not yet done)
+## 6. The one authorized live run (20 Dec 2026)
+
+**Inputs:** a 7.5 s, 960×720 H.264/AAC MP4 with two people shown in alternating shots, and one reference portrait (WebP). Both were supplied by the founder as client material; the founder confirmed the rights for the footage and the likeness. Neither file is in the repo, GitHub or this document. Data dir outside the repo. Config exactly as in §6.1: budget $0.30, engines `pruna:p-video-replace@720p`, max predictions 1.
+
+**Request:** replace the woman (figure A), keep the man (figure B), 720p, audio kept, plus the instruction "The clip cuts between two separate shots. Replace only the woman…". Estimate **$0.24** (8 billable s × $0.03), approved total "0.24".
+
+| Time (UTC) | What happened |
+| --- | --- |
+| 21:16:51 | Attempt 1 submitted. Upload to `/v1/files` **succeeded at Pruna (HTTP 201)**, but Tramela rejected the reply: real file IDs contain a dot and Tramela's ID check allowed only `[A-Za-z0-9_-]`. Failed as `provider_upload_failed` **before any create request**: no ledger row, `predictions_sent` 0, $0.00. |
+| — | Fix: ID check widened to allow dots (no leading dot, no `..`). Fake Pruna now issues dotted IDs. 33/33 tests passed. |
+| 21:17:56 | Approved retry (`approved_total` 0.24). This was still the first and only create request, as the rework rules intend for an upload failure. |
+| 21:17:58 | **Create request sent.** Prediction `sypmg1m8tdrmy0d2jn8rb82vdw`. Ledger row committed $0.24, `predictions_sent` 1 of 1. |
+| 21:18:01 → 21:19:21 | Status `starting` → `processing` → **`succeeded`** (about 83 s). |
+| 21:19:21 | **Pruna's `succeeded` reply had only `status` and `message: "Internal Server Error"`, and no `generation_url`.** Tramela (old code) reported this as an off-origin result and fetched nothing. |
+| 21:20 → 21:23 | Six free status re-reads, 30 s apart: same reply every time. |
+| 21:24:52 | With the fixes, `npm run recover -- gen_… sypmg1m8tdrmy0d2jn8rb82vdw` re-attached **the same prediction** (no create). One status read: still no link, so it is now `provider_output_lost` ("Do not resubmit; … recover this prediction by ID once the result is available"). |
+
+**Outcome:**
+- **Proven live:** the key works; upload, create, `Model` header, the `{input}` field names and async polling are accepted; the status values match the docs; the spend guards held (1 create, $0.24 committed, retries refused after that).
+- **Not proven:** whether the swap looks right. **No output video exists locally**, so the restart/re-read check (browser and MCP read the same saved MP4) could not be done.
+- **Next step, by the founder:** check prediction `sypmg1m8tdrmy0d2jn8rb82vdw` on the Pruna dashboard (status and charge) and ask Pruna support why the status reply says `succeeded` with `Internal Server Error` and no `generation_url`. If Pruna makes the result available, run `npm run recover -- gen_4zcujqcx2twpkzi7xgtj sypmg1m8tdrmy0d2jn8rb82vdw` (free; no new prediction). Then do the restart check. Pruna deletes files within about an hour, so the output may be gone, in which case a new prediction needs new authorization.
+
+### 6.1 Steps used for the live run
 
 **Preconditions:** P6 is settled (founder: keep refusing redirects; Pruna confirms `generation_url` serves the video directly). The founder asked to proceed to the live test on 20 Dec 2026; Travis's independent retest of PR #2 runs in parallel. Run on a machine with the Pruna key. Media and the key never go into the repo, GitHub or the conversation. The clip must be **≤ 10 s**; at $0.03/s, 10 s is exactly $0.30. The one allowed request is used even if Pruna rejects it, so check the clip (MP4/MOV, ≥ 1 s) and the reference before submitting.
 
@@ -98,8 +121,9 @@ npm start
 
 ## 7. Unverified items and known limitations
 
-- **No real Pruna call.** The request and response shapes follow docs.api.pruna.ai as read on 20 Dec 2026. Field names (`images`, `instruction_prompt`, `save_audio`, `ignore_audio`, `seed`, `generation_url`, the moderation object) are unverified against the live API until the authorized run.
-- **The key is unverified.** The earlier 404 check could not tell a valid key from an invalid one.
+- **Live API, partly verified (§6).** Pruna accepted the upload and create shapes and the input field names (`video`, `images`, `instruction_prompt`, `resolution`, `save_audio`, `ignore_audio`, `seed`) without complaint, and the status values matched. Still unverified live: `generation_url` and the delivery download (none was returned), the moderation object, and whether the instruction prompt targets the right person.
+- **Pruna's "succeeded" without a link** is handled as `provider_output_lost` and can be recovered by ID; the cause is on Pruna's side and unexplained.
+- **The key works** (live upload 201, create accepted).
 - **Delivery redirects (P6, settled).** Tramela refuses every redirect (E12); per the founder, Pruna confirms `generation_url` serves the video directly. Not yet observed live.
 - **Strict allowlists may hide new Pruna fields.** An unexpected status value is stored as `unknown` and polled until the timeout. Moderation categories outside `^[a-z][a-z0-9_]{0,39}$` are dropped, not shown.
 - If Pruna ever returns a file `urls.get` off the configured API, Tramela substitutes the documented `/v1/files/{id}` path. That fallback is unverified against the live API.

@@ -6,6 +6,8 @@
 //   [fake:redirect-status]   status endpoint answers 302 to the "elsewhere" server
 //   [fake:redirect-delivery] delivery endpoint answers 302 to the "elsewhere" server
 //   [fake:offsite-output]    succeeded with a generation_url on the "elsewhere" server
+//   [fake:no-url]            succeeded with message "Internal Server Error" and no generation_url (seen live,
+//                            20 Dec 2026) until heal(id) is called
 // Options: failUploads (first N uploads answer 500). A wrong apikey answers 401. hang-create drops the
 // connection without answering, which the client sees exactly like a timeout.
 // `elsewhere` is a second local server standing in for any other origin: it must never be contacted.
@@ -41,7 +43,8 @@ export async function startFakePruna({ apiKey = 'fake-key', pollsUntilDone = 2, 
 
     if (req.method === 'POST' && url.pathname === '/v1/files') {
       if (uploadsFailed < failUploads) { uploadsFailed += 1; return send(res, 500, { error: HOSTILE_TEXT }); }
-      const id = `file_${randomBytes(4).toString('hex')}`;
+      // Real Pruna file ids contain a dot (seen live, 20 Dec 2026); mirror that.
+      const id = `${randomBytes(16).toString('hex')}.bin`;
       files.set(id, body.length);
       return send(res, 201, { id, urls: { get: `${base}/v1/files/${id}` } });
     }
@@ -55,7 +58,7 @@ export async function startFakePruna({ apiKey = 'fake-key', pollsUntilDone = 2, 
       if (!known(input.video) || !Array.isArray(input.images) || !input.images.every(known)) return send(res, 400, { error: 'unknown file' });
       const id = `pred_${randomBytes(5).toString('hex')}`;
       const markers = {};
-      for (const m of ['block', 'fail500', 'lost-output', 'hostile', 'redirect-status', 'redirect-delivery', 'offsite-output']) markers[m] = has(m);
+      for (const m of ['block', 'fail500', 'lost-output', 'hostile', 'redirect-status', 'redirect-delivery', 'offsite-output', 'no-url']) markers[m] = has(m);
       predictions.set(id, { id, model: req.headers.model, input, polls: 0, markers });
       if (has('hang-create')) { req.socket.destroy(); return; }
       return send(res, 201, { id, model: req.headers.model, get_url: `${base}/v1/predictions/status/${id}` });
@@ -73,6 +76,7 @@ export async function startFakePruna({ apiKey = 'fake-key', pollsUntilDone = 2, 
       }
       if (p.markers.block) return send(res, 200, { id: p.id, status: 'failed', status_code: 422, error: 'blocked', moderation: { blocked: true, phase: 'input', categories: ['test_category'], can_disable: false } });
       if (p.markers.fail500) return send(res, 200, { id: p.id, status: 'failed', status_code: 500, error: HOSTILE_TEXT });
+      if (p.markers['no-url'] && !p.healed) return send(res, 200, { status: 'succeeded', message: 'Internal Server Error' });
       if (p.markers['offsite-output']) return send(res, 200, { id: p.id, status: 'succeeded', generation_url: `${other}/v1/predictions/delivery/${p.id}/output.mp4` });
       return send(res, 200, { id: p.id, status: 'succeeded', generation_url: `${base}/v1/predictions/delivery/${p.id}/output.mp4` });
     }
@@ -100,6 +104,7 @@ export async function startFakePruna({ apiKey = 'fake-key', pollsUntilDone = 2, 
     requests,
     elsewhereRequests,
     outputBytes: OUTPUT,
+    heal: (id) => { predictions.get(id).healed = true; },
     count: (method, path) => requests.filter((r) => r.method === method && r.path.startsWith(path)).length,
     close: async () => {
       for (const s of [server, elsewhere]) { s.closeAllConnections?.(); await new Promise((r) => s.close(r)); }

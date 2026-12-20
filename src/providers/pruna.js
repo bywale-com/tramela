@@ -24,7 +24,9 @@ export class ProviderError extends Error {
 const STATUSES = new Set(['starting', 'processing', 'succeeded', 'failed', 'canceled']);
 const MOD_PHASES = new Set(['input', 'output']);
 const CATEGORY_RE = /^[a-z][a-z0-9_]{0,39}$/;
-export const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// Pruna file ids contain a dot (observed live, 20 Dec 2026). Allow dots, but no leading dot and no "..",
+// so an id can never act as a path segment like "." or "..".
+export const ID_RE = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]{0,159}$/;
 
 const safeStatus = (s) => (typeof s === 'string' && STATUSES.has(s) ? s : 'unknown');
 const safeCode = (c) => (Number.isInteger(c) && c >= 100 && c <= 599 ? c : null);
@@ -181,6 +183,11 @@ export function createPrunaClient({ baseUrl, apiKey, fetchImpl = globalThis.fetc
       if (!res.ok) throw new ProviderError('provider_network', `Pruna status returned HTTP ${res.status}.`, { retryable: true });
       const detail = redactStatus(body);
       if (detail.status === 'succeeded') {
+        // Seen live on 20 Dec 2026: status "succeeded" with an error message and no generation_url.
+        // The job ran (and may be billed), so this is a lost output that can be recovered by ID later, not a new request.
+        if (body.generation_url === undefined || body.generation_url === null || body.generation_url === '') {
+          return { status: detail.status, done: true, failure: { code: 'provider_output_lost', message: 'Pruna reported the job as succeeded but returned no result link. Do not resubmit; check the Pruna dashboard and recover this prediction by ID once the result is available.', detail }, detail };
+        }
         if (!onBase(body.generation_url)) {
           return { status: detail.status, done: true, failure: { code: 'provider_failed', message: 'Pruna returned a result location outside the configured API; Tramela did not fetch it.', detail }, detail };
         }
