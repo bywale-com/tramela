@@ -2,6 +2,8 @@
 
 This is the standing operating manual for how Tramela is scoped, built, verified and released. It applies to every version packet (v0.1, v0.3, …) unless a packet's PRD records an explicit, reasoned exception.
 
+[`DEVELOPMENT-FRAMEWORK.md`](DEVELOPMENT-FRAMEWORK.md) explains the whole framework in more depth, including the paid live-provider protocol and research mode added after v0.3.
+
 `README.md` is founding context. It is not a requirements document. Requirements live in a version packet under `docs/vX.Y/`.
 
 Everything in this repository and its pull requests is link-visible. Write only public-safe material: no client identities, private screenshots or media, credentials, billing records, or links that contain secrets.

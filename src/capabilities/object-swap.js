@@ -1,21 +1,31 @@
-import { validationFailed } from '../core/errors.js';
+import { validationFailed, TramelaError } from '../core/errors.js';
 import { fromMicros } from '../core/canonical.js';
+import { ENGINES } from '../engines/catalogue.js';
 
 export const CAPABILITY = 'object_swap';
-export const MOCK_MODEL = 'mock-object-swap-v0';
-export const MOCK_UNIT_PRICE_MICROS = 50_000; // 0.05 MOCK-USD per second (PRD D8)
+export const MOCK_MODEL = ENGINES.mock.model;
 const PRESERVE_KEYS = ['background', 'lighting', 'camera_motion', 'audio'];
+const ALLOWED_FIELDS = ['source_asset_id', 'mappings', 'preserve', 'output', 'engine', 'instruction', 'seed'];
 
 /**
  * Validates and normalizes an Object Swap request against workspace assets.
  * `getAsset(id)` returns the asset view or null (already workspace-scoped).
- * Returns { request, source, references } or throws validation_failed.
+ * Returns { request, source, references, engine } or throws.
  */
-export function normalizeRequest(input, getAsset) {
+export function normalizeRequest(input, getAsset, { liveConfigured = false, liveEngineEnabled = () => liveConfigured, liveResolutionEnabled = () => true } = {}) {
   const errors = [];
   const err = (field, message) => errors.push({ field, message });
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw validationFailed([{ field: 'request', message: 'must be an object' }]);
+  }
+
+  const engineId = input.engine ?? 'mock';
+  const engine = ENGINES[engineId];
+  if (!engine) err('engine', `unknown engine "${engineId}" (use ${Object.keys(ENGINES).join(', ')})`);
+  else if (engine.live && !liveConfigured) {
+    throw new TramelaError('live_not_configured', `${engine.label} is a live engine and no live provider is configured (set PRUNA_API_KEY and TRAMELA_LIVE_BUDGET_USD).`, { status: 409 });
+  } else if (engine.live && !liveEngineEnabled(engine.id)) {
+    throw new TramelaError('live_engine_not_enabled', `${engine.label} is not enabled for this run (TRAMELA_LIVE_ENGINES).`, { status: 409 });
   }
 
   const source = typeof input.source_asset_id === 'string' ? getAsset(input.source_asset_id) : null;
@@ -54,7 +64,9 @@ export function normalizeRequest(input, getAsset) {
     if (source) {
       for (const k of figureKeys) if (!seen.has(k)) err('mappings', `figure "${k}" is not mapped`);
     }
-    if (!errors.length && !mappings.some((m) => m.action === 'replace')) err('mappings', 'at least one figure must be replaced');
+    const replaced = mappings.filter((m) => m.action === 'replace').length;
+    if (!errors.length && replaced === 0) err('mappings', 'at least one figure must be replaced');
+    if (engine && replaced > engine.max_replacements) err('mappings', `${engine.label} accepts up to ${engine.max_replacements} replacements`);
   }
 
   const preserveIn = input.preserve ?? {};
@@ -70,41 +82,95 @@ export function normalizeRequest(input, getAsset) {
   }
 
   const outputIn = input.output ?? {};
-  const output = { resolution: outputIn.resolution ?? '720p', aspect_ratio: outputIn.aspect_ratio ?? 'source' };
-  if (output.resolution !== '720p') err('output.resolution', 'only "720p" is available in v0.1');
-  if (output.aspect_ratio !== 'source') err('output.aspect_ratio', 'only "source" is available in v0.1');
+  const output = { resolution: outputIn.resolution ?? engine?.default_resolution ?? '720p', aspect_ratio: outputIn.aspect_ratio ?? 'source' };
+  if (engine && !engine.resolutions[output.resolution]) err('output.resolution', `${engine.label} supports ${Object.keys(engine.resolutions).join(', ')}`);
+  else if (engine?.live && liveConfigured && liveEngineEnabled(engine.id) && !liveResolutionEnabled(engine.id, output.resolution)) {
+    throw new TramelaError('live_engine_not_enabled', `${engine.label} at ${output.resolution} is not enabled for this run (TRAMELA_LIVE_ENGINES).`, { status: 409 });
+  }
+  if (output.aspect_ratio !== 'source') err('output.aspect_ratio', 'only "source" is available');
 
-  const allowed = ['source_asset_id', 'mappings', 'preserve', 'output'];
-  for (const k of Object.keys(input)) if (!allowed.includes(k)) err(k, 'unknown field');
+  let instruction;
+  if (input.instruction !== undefined && input.instruction !== null) {
+    if (typeof input.instruction !== 'string') err('instruction', 'must be a string');
+    else {
+      instruction = input.instruction.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+      if (instruction.length > 500) err('instruction', 'must be at most 500 characters');
+      if (!instruction) instruction = undefined;
+    }
+  }
+  let seed;
+  if (input.seed !== undefined && input.seed !== null) {
+    if (!Number.isInteger(input.seed) || input.seed < 0 || input.seed > 2 ** 31 - 1) err('seed', 'must be an integer between 0 and 2147483647');
+    else seed = input.seed;
+  }
+
+  for (const k of Object.keys(input)) if (!ALLOWED_FIELDS.includes(k)) err(k, 'unknown field');
 
   if (errors.length) throw validationFailed(errors);
   mappings.sort((a, b) => figureKeys.indexOf(a.figure) - figureKeys.indexOf(b.figure));
-  return { request: { source_asset_id: source.id, mappings, preserve, output }, source, references };
+  references.sort((a, b) => figureKeys.indexOf(a.figure) - figureKeys.indexOf(b.figure));
+  const request = { source_asset_id: source.id, mappings, preserve, output, engine: engine.id };
+  if (instruction) request.instruction = instruction;
+  if (seed !== undefined) request.seed = seed;
+  return { request, source, references, engine };
 }
 
-/** Mock estimate snapshot (DATA-MODEL §9). */
-export function mockEstimate(source) {
+/** Estimate snapshot for an engine (DATA-MODEL v0.1 §9, v0.3 additions). */
+export function estimateFor(engine, source, resolution) {
+  const unit = engine.resolutions[resolution];
   const seconds = Math.max(1, Math.ceil(source.metadata.duration_s ?? 1));
-  const totalMicros = seconds * MOCK_UNIT_PRICE_MICROS;
+  const totalMicros = seconds * unit;
+  const base = {
+    is_mock: !engine.live,
+    live: engine.live,
+    currency: engine.currency,
+    unit: 'second',
+    unit_price: fromMicros(unit),
+    source_seconds: source.metadata.duration_s ?? null,
+    billable_seconds: seconds,
+    total: fromMicros(totalMicros),
+    engine: engine.id,
+    provider: engine.provider,
+    provider_model: engine.model,
+    resolution,
+  };
+  if (!engine.live) {
+    return { totalMicros, snapshot: { ...base, label: 'MOCK ESTIMATE', disclaimer: 'Mock estimate for testing. No charge. Not a price from any real provider.' } };
+  }
   return {
     totalMicros,
     snapshot: {
-      is_mock: true,
-      label: 'MOCK ESTIMATE',
-      currency: 'MOCK-USD',
-      unit: 'second',
-      unit_price: fromMicros(MOCK_UNIT_PRICE_MICROS),
-      billable_seconds: seconds,
-      total: fromMicros(totalMicros),
-      provider: 'mock',
-      provider_model: MOCK_MODEL,
-      disclaimer: 'Mock estimate for testing. No charge. Not a price from any real provider.',
+      ...base,
+      label: 'LIVE ESTIMATE',
+      price_source: engine.price_source,
+      price_as_of: engine.price_as_of,
+      disclaimer: `Estimate of Pruna's list price, charged to the Pruna account. Billable length counted in whole seconds, rounded up. Tramela adds nothing. The actual charge is whatever Pruna bills.`,
     },
   };
 }
 
-export function summarizeMappings(request, labelOf) {
-  return request.mappings
-    .map((m) => (m.action === 'replace' ? `Replace ${m.figure} with ${labelOf(m.reference_asset_id)}` : `Preserve ${m.figure}`))
-    .join(' · ');
+/** Writes the Pruna instruction_prompt from the mapping (PRD v0.3 §5). */
+export function buildInstruction(request, source) {
+  const figures = source.metadata.figures ?? [];
+  const describe = (key) => {
+    const f = figures.find((x) => x.key === key);
+    if (!f) return key;
+    const pos = f.position && f.position !== 'center' ? `the person on the ${f.position}` : 'the main person';
+    return `${pos} (${f.label})`;
+  };
+  const parts = [];
+  let image = 0;
+  for (const m of request.mappings) {
+    if (m.action === 'replace') {
+      image += 1;
+      parts.push(`${cap(describe(m.figure))} becomes the person in image ${image}.`);
+    } else {
+      parts.push(`Keep ${describe(m.figure)} unchanged.`);
+    }
+  }
+  const keep = Object.entries(request.preserve).filter(([k, v]) => v && k !== 'audio').map(([k]) => k.replace('_', ' '));
+  if (keep.length) parts.push(`Preserve the original ${keep.join(', ')}.`);
+  if (request.instruction) parts.push(request.instruction);
+  return parts.join(' ');
 }
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

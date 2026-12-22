@@ -54,7 +54,7 @@ if (!external) {
   const port = await freePort();
   dataDir = mkdtempSync(join(tmpdir(), 'tramela-smoke-'));
   base = `http://127.0.0.1:${port}`;
-  env = { ...process.env, TRAMELA_DATA_DIR: dataDir, TRAMELA_PORT: String(port), TRAMELA_MOCK_QUEUE_MS: '1500', TRAMELA_MOCK_RUN_MS: '4000', TRAMELA_LEASE_MS: '2000' };
+  env = { ...process.env, TRAMELA_DATA_DIR: dataDir, TRAMELA_PORT: String(port), TRAMELA_MOCK_QUEUE_MS: '1500', TRAMELA_MOCK_RUN_MS: '4000', TRAMELA_LEASE_MS: '2000', PRUNA_API_KEY: '', TRAMELA_LIVE_BUDGET_USD: '0' };
   server = await startServer();
   console.log(`started server at ${base} (temp data dir)`);
 } else {
@@ -76,7 +76,7 @@ try {
   await page.goto(`${base}/#/swap`);
   await page.waitForSelector('[role=radio][data-id]');
   const later = await page.$$eval('.nav-item.disabled', (els) => els.map((e) => ({ text: e.textContent, tag: e.tagName, dis: e.getAttribute('aria-disabled') })));
-  step(later.length === 2 && later.every((l) => l.tag === 'LI' && l.dis === 'true' && /Not in v0\.1/.test(l.text)), 'Motion Transfer and Prompt-to-Video shown only as disabled "Not in v0.1" items (O12)');
+  step(later.length === 2 && later.every((l) => l.tag === 'LI' && l.dis === 'true' && /Not in v0\.3/.test(l.text)), 'Motion Transfer and Prompt-to-Video shown only as disabled "Not in v0.3" items (O12)');
 
   // ---- Invalid states block quoting ----
   await page.getByRole('radio', { name: /Two figures/ }).click();

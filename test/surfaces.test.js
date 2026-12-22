@@ -57,7 +57,7 @@ before(async () => {
   tmp = tempDir();
   port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  env = { ...process.env, TRAMELA_DATA_DIR: tmp.dir, TRAMELA_PORT: String(port), TRAMELA_MOCK_QUEUE_MS: '200', TRAMELA_MOCK_RUN_MS: '1200', TRAMELA_LEASE_MS: '1000', TRAMELA_WORKER_TICK_MS: '100' };
+  env = { ...process.env, TRAMELA_DATA_DIR: tmp.dir, TRAMELA_PORT: String(port), TRAMELA_MOCK_QUEUE_MS: '200', TRAMELA_MOCK_RUN_MS: '1200', TRAMELA_LEASE_MS: '1000', TRAMELA_WORKER_TICK_MS: '100', PRUNA_API_KEY: '', TRAMELA_LIVE_BUDGET_USD: '0', TRAMELA_PRUNA_BASE_URL: 'http://127.0.0.1:9' };
   server = await startServer();
 });
 after(async () => {
@@ -69,7 +69,7 @@ test('O4/O11/O12: real MCP client over Streamable HTTP quotes, submits, polls an
   const c = await mcpHttp('surface-test-http');
   try {
     const tools = (await c.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(tools.sort(), ['tramela_get_artifact', 'tramela_get_generation', 'tramela_list_assets', 'tramela_list_capabilities', 'tramela_list_generations', 'tramela_quote_object_swap', 'tramela_retry_generation', 'tramela_submit_generation']);
+    assert.deepEqual(tools.sort(), ['tramela_get_artifact', 'tramela_get_generation', 'tramela_list_assets', 'tramela_list_capabilities', 'tramela_list_generations', 'tramela_quote_object_swap', 'tramela_retry_generation', 'tramela_submit_generation', 'tramela_upload_asset']);
     const caps = (await tool(c, 'tramela_list_capabilities')).data.capabilities;
     assert.deepEqual(caps.map((x) => `${x.key}:${x.status}`), ['object_swap:available', 'motion_transfer:planned', 'prompt_to_video:planned']);
 

@@ -15,6 +15,8 @@ export function openDb(dataDir, { now = () => Date.now() } = {}) {
 function migrate(db, now) {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
+  // Table rebuilds need foreign keys off (cannot be toggled inside a transaction); verified after.
+  db.exec('PRAGMA foreign_keys = OFF');
   for (const file of files) {
     const version = Number(file.slice(0, 3));
     tx(db, () => {
@@ -22,8 +24,11 @@ function migrate(db, now) {
       db.exec(readFileSync(new URL(file, MIGRATIONS_DIR), 'utf8'));
       db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
         .run(version, file, new Date(now()).toISOString());
+      const broken = db.prepare('PRAGMA foreign_key_check').all();
+      if (broken.length) throw new Error(`migration ${file} broke ${broken.length} foreign keys`);
     });
   }
+  db.exec('PRAGMA foreign_keys = ON');
 }
 
 let depth = 0;

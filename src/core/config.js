@@ -19,8 +19,23 @@ export function loadConfig(overrides = {}, env = process.env) {
     mockRunMs: int(env.TRAMELA_MOCK_RUN_MS, 4000),
     workerTickMs: int(env.TRAMELA_WORKER_TICK_MS, 250),
     leaseMs: int(env.TRAMELA_LEASE_MS, 5000),
+    // v0.3 live provider. Key and budget come from the environment only (PRD v0.3 §4).
+    prunaApiKey: env.PRUNA_API_KEY || '',
+    liveBudgetUsd: Number.parseFloat(env.TRAMELA_LIVE_BUDGET_USD || '0') || 0,
+    // Comma list; empty = every Pruna engine. Max predictions 0 = no cap (PRD v0.3 E11).
+    liveEngines: (env.TRAMELA_LIVE_ENGINES || '').split(',').map((x) => x.trim()).filter(Boolean),
+    liveMaxPredictions: int(env.TRAMELA_LIVE_MAX_PREDICTIONS, 0),
+    prunaBaseUrl: (env.TRAMELA_PRUNA_BASE_URL || 'https://api.pruna.ai').replace(/\/+$/, ''),
+    prunaPollMs: int(env.TRAMELA_PRUNA_POLL_MS, 3000),
+    prunaTimeoutMin: int(env.TRAMELA_PRUNA_TIMEOUT_MIN, 30),
+    prunaDownloadWindowMs: int(env.TRAMELA_PRUNA_DOWNLOAD_WINDOW_MS, 10 * 60 * 1000),
     ...overrides,
   };
   if (overrides.dataDir) cfg.dataDir = resolve(overrides.dataDir);
+  cfg.liveConfigured = Boolean(cfg.prunaApiKey) && cfg.liveBudgetUsd > 0;
+  // Entries are "engine" or "engine@resolution" (e.g. pruna:p-video-replace@720p).
+  const allow = cfg.liveEngines.map((x) => { const [id, res] = x.split('@'); return { id, res: res || null }; });
+  cfg.liveEngineEnabled = (id) => cfg.liveConfigured && (allow.length === 0 || allow.some((a) => a.id === id));
+  cfg.liveResolutionEnabled = (id, res) => cfg.liveEngineEnabled(id) && (allow.length === 0 || allow.some((a) => a.id === id && (!a.res || a.res === res)));
   return cfg;
 }
